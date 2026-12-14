@@ -29,11 +29,10 @@
   #ageScr .modal{animation:none}
   #ageScr select{width:100%;font:inherit;font-size:18px;padding:10px;border-radius:12px;border:2px solid var(--grey);background:#fff;color:var(--ink);text-align:center}
   #ageScr .buy:disabled{background:var(--grey);box-shadow:0 5px 0 var(--grey-d)}
-  /* boutons ronds sous le bandeau : cadeau du jour (droite), succès (gauche) */
+  /* bouton rond sous le bandeau : cadeau du jour (droite) */
   .roundBtn{position:absolute;top:6px;z-index:7;width:44px;height:44px;border-radius:14px;border:0;background:#fff;box-shadow:0 3px 0 rgba(0,0,0,.12);
     font-size:22px;display:grid;place-items:center;cursor:pointer;padding:0}
   #dailyBtn{right:0}
-  #achBtn{left:0}
   .roundBtn .dot{position:absolute;top:-4px;right:-4px;width:14px;height:14px;border-radius:50%;background:#ff4d5e;border:2px solid #fff;display:none}
   .roundBtn.ready .dot{display:block}
   .roundBtn.ready{animation:wiggle 1.6s ease-in-out infinite}
@@ -45,18 +44,6 @@
   .day.got{opacity:.5}
   .day.today{border-color:var(--green);color:var(--ink);animation:pop .8s ease-in-out infinite alternate}
   .day.big{grid-column:span 2;background:#fff3c4}
-  /* succès */
-  #achv .list{max-height:52vh;overflow:auto;display:flex;flex-direction:column;gap:6px;text-align:left}
-  .ach{display:flex;align-items:center;gap:10px;background:#fff;border-radius:12px;padding:8px 10px}
-  .ach .ic{font-size:22px;filter:grayscale(1);opacity:.45}
-  .ach.done .ic{filter:none;opacity:1}
-  .ach .tx{flex:1;min-width:0}
-  .ach .tx b{display:block;font-size:14px}
-  .ach .tx span{font-size:11px;color:var(--muted);font-weight:500}
-  .ach .pg{height:5px;border-radius:99px;background:var(--panel2);margin-top:4px;overflow:hidden}
-  .ach .pg i{display:block;height:100%;background:var(--green)}
-  .gcBtn{margin-top:8px;border:0;border-radius:12px;padding:9px 0;width:100%;font:inherit;font-size:14px;background:#fff;color:var(--blue-d);cursor:pointer;display:none}
-  .gcBtn.on{display:block}
   /* tutoriel */
   #tuto{position:fixed;inset:0;z-index:12;pointer-events:none;display:none}
   #tuto.show{display:block}
@@ -326,7 +313,6 @@
     <div id="sponge"><div class="in" id="spongeIn"></div></div>
     <div id="combo">x0</div>
     <div id="boosts"></div>
-    <button class="roundBtn" id="achBtn" aria-label="Succès">🏆</button>
     <button class="roundBtn" id="dailyBtn" aria-label="Cadeau du jour">🎁<i class="dot"></i></button>
   </div>
 
@@ -399,17 +385,6 @@
       <div class="sub" id="dailySub" style="margin-top:10px"></div>
     </div>
     <div class="foot"><button class="buy" id="dailyOk">Récupérer</button></div>
-  </div>
-</div>
-
-<div id="achv" class="overlay">
-  <div class="modal">
-    <h2>Succès</h2>
-    <div class="mid">
-      <div class="list" id="achList"></div>
-      <button class="gcBtn" id="gcBtn">Voir dans Game Center</button>
-    </div>
-    <div class="foot"><button class="buy" id="achOk">Fermer</button></div>
   </div>
 </div>
 
@@ -1077,7 +1052,7 @@ function confetti(){
 // minuteries en secondes de jeu (elles ne tournent pas quand le jeu est en arrière-plan)
 const rnd = (a, b) => a + Math.random() * (b - a);
 let nextGold = rnd(60, 120), nextBubble = rnd(40, 80);
-const eventsBlocked = () => !!$('splash') || S.tuto < 9 || ['evo','away','upg','ad','ageScr','daily','achv'].some(id => $(id).classList.contains('show'));
+const eventsBlocked = () => !!$('splash') || S.tuto < 9 || ['evo','away','upg','ad','ageScr','daily'].some(id => $(id).classList.contains('show'));
 
 function spawnGolden(){
   const r = stage.getBoundingClientRect();
@@ -1364,7 +1339,7 @@ const Notif = {
    Les identifiants sont les mêmes partout :
    - Game Center : à créer dans App Store Connect avec l'identifiant APP_ID + '.' + id ;
    - Google Play Jeux : la console génère ses propres identifiants (CgkI…), à recopier dans PLAY_IDS.
-   Dans le navigateur, les succès restent dans le jeu (bouton 🏆). */
+   Pas de liste dans le jeu : ils sont seulement envoyés à Game Center / Google Play Jeux (rien dans le navigateur). */
 const APP_ID = 'com.orbellogames.spongetap';
 const ACHIEVEMENTS = [
   {id:'taps_100',      ic:'👆', name:'Premières tapes',     desc:'Taper 100 fois l\'éponge',            goal:100,     val:()=>S.stats.taps},
@@ -1391,8 +1366,8 @@ const GameServices = {
   ready:false,
   init(){
     const gc = this.gc, play = this.play;
-    if(gc) gc.authenticate().then(r=>{ this.ready = !!r?.authenticated; $('gcBtn').classList.toggle('on', this.ready); this.syncAll(); }).catch(()=>{});
-    else if(play) play.signIn?.().then(()=>{ this.ready = true; $('gcBtn').textContent = 'Voir dans Google Play Jeux'; $('gcBtn').classList.add('on'); this.syncAll(); }).catch(()=>{});
+    if(gc) gc.authenticate().then(r=>{ this.ready = !!r?.authenticated; this.syncAll(); }).catch(()=>{});
+    else if(play) play.signIn?.().then(()=>{ this.ready = true; this.syncAll(); }).catch(()=>{});
   },
   unlock(id){
     if(!this.ready) return;
@@ -1408,24 +1383,9 @@ const Achievements = {
       if(S.ach[a.id] || a.val() < a.goal) continue;
       S.ach[a.id] = Date.now();
       GameServices.unlock(a.id);
-      toast(`🏆 Succès : ${a.name}`);
-      $('achBtn').classList.add('ready');
     }
-  },
-  open(){
-    $('achBtn').classList.remove('ready');
-    $('achList').innerHTML = ACHIEVEMENTS.map(a=>{
-      const done = !!S.ach[a.id], p = Math.min(100, a.val() / a.goal * 100);
-      return `<div class="ach ${done ? 'done' : ''}"><div class="ic">${a.ic}</div><div class="tx"><b>${a.name}</b><span>${a.desc}</span>`
-        + (done ? '' : `<div class="pg"><i style="width:${p}%"></i></div>`) + `</div>${done ? '✅' : ''}</div>`;
-    }).join('');
-    $('achv').classList.add('show');
   }
 };
-$('achBtn').addEventListener('pointerdown', e=>e.stopPropagation());
-$('achBtn').addEventListener('click', ()=>{ Snd.unlock(); Achievements.open(); });
-$('achOk').addEventListener('click', ()=>$('achv').classList.remove('show'));
-$('gcBtn').addEventListener('click', ()=>GameServices.show());
 setInterval(()=>{ Achievements.check(); Tuto.onMoney(); }, 1000);
 
 /* ================= Démarrage : logo Orbello Games (3 s) → âge (1re fois) → jeu ================= */
