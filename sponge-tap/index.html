@@ -367,6 +367,7 @@
       <label class="opt"><span>🔊 Sons</span><input type="checkbox" id="optSound"><i class="sw"></i></label>
       <label class="opt"><span>🎵 Musique</span><input type="checkbox" id="optMusic"><i class="sw"></i></label>
       <label class="opt"><span>📳 Vibrations</span><input type="checkbox" id="optVibe"><i class="sw"></i></label>
+      <label class="opt"><span>🧪 Test : 1 tape = 50</span><input type="checkbox" id="optX50"><i class="sw"></i></label>
       <button class="danger" id="reset">Recommencer la partie</button>
     </div>
     <div class="foot"><button class="buy" id="settingsOk">Fermer</button></div>
@@ -619,7 +620,7 @@ function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add(
 
 /* ================= Paramètres (sons, musique, vibrations) ================= */
 const SET_KEY = 'spongeTap.settings';
-const Settings = Object.assign({sound:true, music:true, vibration:true},
+const Settings = Object.assign({sound:true, music:true, vibration:true, x50:false},
   (()=>{ try{ return JSON.parse(localStorage.getItem(SET_KEY)) || {}; }catch(e){ return {}; } })());
 if(localStorage.getItem('spongeTap.muted') === '1'){ Settings.sound = false; localStorage.removeItem('spongeTap.muted'); }
 const saveSettings = () => localStorage.setItem(SET_KEY, JSON.stringify(Settings));
@@ -736,7 +737,7 @@ document.addEventListener('visibilitychange', ()=>{
 });
 
 /* fenêtre Paramètres */
-const opts = {optSound:'sound', optMusic:'music', optVibe:'vibration'};
+const opts = {optSound:'sound', optMusic:'music', optVibe:'vibration', optX50:'x50'};
 for(const [id,key] of Object.entries(opts)){
   $(id).checked = Settings[key];
   $(id).addEventListener('change', ()=>{
@@ -785,8 +786,9 @@ function finishBars(count, auto){
   if(auto){ autoPay += v; autoPayLabel = parts.join(' · '); }
   else payout(v, parts.join(' · '));   // l'argent arrive quand les billets rejoignent le compteur
 }
+const TEST_TAPS = 50;   // option de test (Paramètres) : à retirer avant la sortie sur les stores
 function press(x, y, auto){
-  S.presses++;
+  S.presses += !auto && Settings.x50 ? TEST_TAPS : 1;
   if(auto){
     // l'auto-tap presse l'éponge comme un doigt : écrasement, bulles et son
     ({x, y} = randomPointOnSponge());
@@ -803,7 +805,8 @@ function press(x, y, auto){
   spongeEl.classList.add('squish');
   clearTimeout(press._t); press._t = setTimeout(()=>spongeEl.classList.remove('squish'), 80);
   bubbles(x, y, auto ? 2 : 3);
-  if(S.presses >= pressesNeeded()){ S.presses = 0; finishBars(1, auto); }
+  const need = pressesNeeded(), full = Math.floor(S.presses / need);
+  if(full){ S.presses -= full * need; finishBars(full, auto); }
   render();
 }
 function showCombo(){
@@ -885,7 +888,7 @@ function billClass(d){
   if(d >= 20)   return 'c20';
   return '';
 }
-const BILL_W = 46, BILL_H = 26, AUTO_COLLECT_MS = 5000;
+const BILL_W = 46, BILL_H = 26, MAX_GROUND = 40;
 const bills = new Map();                      // élément -> {value, timer}
 const pendingValue = () => { let s = 0; for(const b of bills.values()) s += b.value; return s; };
 
@@ -914,16 +917,41 @@ function dropBills(list, cx, cy, r){
       {transform:`translate(${sx*.5}px,${sy*.5 - 70}px) scale(1.15) rotate(${rot*2}deg)`, opacity:1, offset:.45},
       {transform:`translate(0,0) scale(1) rotate(${rot}deg)`, opacity:1}
     ], {duration:dur, easing:'cubic-bezier(.3,.7,.4,1)', fill:'forwards'});
-    bills.set(b, {value: d, timer: setTimeout(()=>collect(b), dur + AUTO_COLLECT_MS)});
+    bills.set(b, {value: d});
     b.addEventListener('pointerdown', e=>{ e.preventDefault(); e.stopPropagation(); Snd.unlock(); collect(b); });
   }
-  // trop de billets au sol : on envoie les plus anciens au compteur
-  while(bills.size > 40) collect(bills.keys().next().value);
+  while(bills.size > MAX_GROUND) fuseBills();
+}
+// comme makeBills, mais ce qui ne rentre pas dans 10 coupures est ajouté à la première : rien n'est perdu
+function exactBills(total){
+  const list = makeBills(total);
+  return {list, rest: Math.floor(total) - list.reduce((a, b) => a + b, 0)};
+}
+// L'argent reste au sol tant qu'on ne le ramasse pas. S'il y en a trop, les 20 plus anciens
+// fusionnent sur place en quelques coupures plus grosses (même montant total).
+function fuseBills(){
+  const old = [...bills.keys()].slice(0, MAX_GROUND / 2);
+  const {list, rest} = exactBills(old.reduce((s, b) => s + bills.get(b).value, 0));
+  old.forEach((b, i)=>{
+    if(i >= list.length){ bills.delete(b); b.remove(); return; }
+    const d = list[i], lbl = denomLabel(d);
+    b.className = 'bill ' + billClass(d) + (lbl.length > 3 ? ' long' : '');
+    b.firstElementChild.textContent = lbl;
+    bills.get(b).value = d + (i === 0 ? rest : 0);
+  });
+}
+// argent laissé au sol lors de la dernière partie
+function restoreGround(){
+  if(groundSaved < 1){ groundSaved = 0; return; }
+  const r = stage.getBoundingClientRect(), {list, rest} = exactBills(groundSaved);
+  groundSaved = 0;
+  dropBills(list, r.width/2, r.height/2, r);
+  const b = [...bills.keys()].pop(); if(b) bills.get(b).value += rest;
 }
 let pendingRender = false;
 function collect(b){
   const info = bills.get(b); if(!info) return;
-  bills.delete(b); clearTimeout(info.timer);
+  bills.delete(b);
   b.classList.add('flying');
   const from = getComputedStyle(b).transform;
   b.getAnimations().forEach(a=>a.cancel());
@@ -944,7 +972,7 @@ function collect(b){
   };
 }
 function clearBills(giveMoney){
-  for(const [b,info] of bills){ clearTimeout(info.timer); if(giveMoney) addMoney(info.value); b.remove(); }
+  for(const [b,info] of bills){ if(giveMoney) addMoney(info.value); b.remove(); }
   bills.clear();
   stage.querySelectorAll('.bill').forEach(b=>b.remove());
 }
@@ -1102,7 +1130,6 @@ function evolve(){
 }
 $('evoOk').addEventListener('click', ()=>{
   $('evo').classList.remove('show');
-  [...bills.keys()].forEach((b,i)=>setTimeout(()=>collect(b), i*40));
   renderSponge(); renderPips(); render();
 });
 function confetti(){
@@ -1245,15 +1272,15 @@ $('awayOk').addEventListener('click', ()=>{
   const r = stage.getBoundingClientRect(), list = makeBills(awayGain);
   awayGain = 0; S.stats.offline++; Achievements.check();
   dropBills(list, r.width/2, r.height/2, r);
-  [...bills.keys()].forEach((b,i)=>setTimeout(()=>collect(b), 800 + i*60));
   haptic([12,30,12]);
 });
 
 /* sauvegarde */
-// les billets encore au sol (et le gain hors ligne pas encore récupéré) sont comptés dans la sauvegarde
+// l'argent encore au sol (et les gains pas encore récupérés) est sauvegardé à part : il faudra le ramasser au retour
+let groundSaved = S.ground || 0; delete S.ground;
 function save(){
   if(!document.hidden) S.lastSeen = Date.now();
-  try{ localStorage.setItem(SAVE_KEY, JSON.stringify({...S, money: S.money + pendingValue() + Math.floor(autoPay) + awayGain + upgReward})); }catch(e){}
+  try{ localStorage.setItem(SAVE_KEY, JSON.stringify({...S, ground: groundSaved + pendingValue() + Math.floor(autoPay) + awayGain + upgReward})); }catch(e){}
 }
 function load(){ try{ return JSON.parse(localStorage.getItem(SAVE_KEY)); }catch(e){ return null; } }
 setInterval(save, 2000);
@@ -1264,7 +1291,7 @@ document.addEventListener('visibilitychange', ()=>{
 window.addEventListener('pagehide', ()=>{ S.lastSeen = Date.now(); save(); });
 $('reset').addEventListener('click', ()=>{
   if(confirm('Recommencer la partie depuis le début ?')){
-    clearBills(false); autoPay = 0; S = fresh(); S.tuto = 9; awayGain = 0; endFrenzy(); goldUntil = 0; save(); Daily.refresh();
+    clearBills(false); autoPay = 0; groundSaved = 0; upgReward = 0; S = fresh(); S.tuto = 9; awayGain = 0; endFrenzy(); goldUntil = 0; save(); Daily.refresh();
     renderSponge(); renderPips(); render();
     $('settings').classList.remove('show');
   }
@@ -1304,6 +1331,7 @@ const Age = {
 
 /* ================= Tutoriel (30 s) =================
    0 : main animée « Tape l'éponge ! » · 1 : « Remplis la barre » (jusqu'à la 1re barre)
+   (dès que des pièces tombent : « Glisse le doigt sur les pièces ! »)
    2 : flèche vers la 1re amélioration quand on peut la payer · 9 : terminé */
 const Tuto = {
   start(){ if(S.tuto < 9) this.show(); },
@@ -1318,7 +1346,7 @@ const Tuto = {
       tip.textContent = 'Tape l\'éponge !'; tip.style.top = (s.top - 10) + 'px';
     } else if(S.tuto === 1){
       const p = document.querySelector('.press').getBoundingClientRect();
-      tip.style.display = 'block'; tip.textContent = 'Remplis la barre pour gagner de l\'argent'; tip.style.top = (p.top - 44) + 'px';
+      tip.style.display = 'block'; tip.textContent = bills.size ? 'Glisse le doigt sur les pièces !' : 'Remplis la barre pour gagner de l\'argent'; tip.style.top = (p.top - 44) + 'px';
     } else if(S.tuto === 2){
       const b = $('c-btn').getBoundingClientRect();
       arrow.style.display = tip.style.display = 'block';
@@ -1331,7 +1359,9 @@ const Tuto = {
     if(S.tuto === 0 && S.stats.taps >= 3) this.step(1);
   },
   onMoney(){
-    if(S.tuto === 1 && S.money >= cost('btn')) this.step(2);
+    if(S.tuto !== 1) return;
+    if(S.money >= cost('btn')) this.step(2);
+    else if(this.coins !== !!bills.size){ this.coins = !!bills.size; this.show(); }
   },
   onBuy(k){ if(S.tuto === 2 && k === 'btn'){ this.step(9); toast('Bravo ! Continue de taper pour faire évoluer ton éponge'); } }
 };
@@ -1368,7 +1398,6 @@ const Daily = {
     save(); this.refresh(); Achievements.check();
     const r = stage.getBoundingClientRect();
     dropBills(makeBills(amt), r.width/2, r.height/2, r);
-    [...bills.keys()].forEach((b, k)=>setTimeout(()=>collect(b), 700 + k*60));
     confetti(); haptic([12,30,12]);
     toast(`🎁 Jour ${i+1} : +${fmt(amt)} !`);
   }
@@ -1459,7 +1488,7 @@ renderSponge(); renderPips(); render();
 Daily.refresh();
 setTimeout(()=>{
   $('splash')?.remove();
-  const go = () => { if(ecoMigrated) toast('Nouvelle progression : argent et améliorations remis à zéro'); checkOffline(); Tuto.start(); GameServices.init(); };
+  const go = () => { if(ecoMigrated) toast('Nouvelle progression : argent et améliorations remis à zéro'); restoreGround(); checkOffline(); Tuto.start(); GameServices.init(); };
   if(Age.known()) go(); else Age.ask(go);
 }, SPLASH_MS);
 </script>
