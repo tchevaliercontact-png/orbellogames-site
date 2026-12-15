@@ -796,8 +796,6 @@ $('settingsOk').addEventListener('click', ()=>$('settings').classList.remove('sh
 $('settings').addEventListener('click', e=>{ if(e.target.id === 'settings') $('settings').classList.remove('show'); });
 
 /* ================= Gameplay ================= */
-// au-delà de ce rythme d'auto-tap (pressions/s), l'auto-tap devient muet pour éviter la cacophonie
-const AUTO_SOUND_MAX_RATE = 5;
 function randomPointOnSponge(){
   const r = stage.getBoundingClientRect(), s = spongeEl.querySelector('img').getBoundingClientRect();
   return { x: s.left - r.left + s.width*(0.3 + Math.random()*0.4), y: s.top - r.top + s.height*(0.25 + Math.random()*0.5) };
@@ -834,9 +832,8 @@ const TEST_TAPS = 50;   // option de test (Paramètres) : à retirer avant la so
 function press(x, y, auto){
   S.presses += !auto && Settings.x50 ? TEST_TAPS : 1;
   if(auto){
-    // l'auto-tap presse l'éponge comme un doigt : écrasement, bulles et son
+    // l'auto-tap presse l'éponge comme un doigt (écrasement et bulles), mais sans bruitage
     ({x, y} = randomPointOnSponge());
-    if(autoRate() <= AUTO_SOUND_MAX_RATE) Snd.squish(0.8);
   } else {
     Snd.unlock(); Snd.squish();
     S.stats.taps++; Tuto.onTap();
