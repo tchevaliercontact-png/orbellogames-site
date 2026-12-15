@@ -260,6 +260,10 @@
   .opts{display:flex;flex-direction:column;gap:10px;text-align:left}
   .opt{display:flex;align-items:center;justify-content:space-between;background:#fff;border-radius:12px;padding:10px 12px;font-size:16px;cursor:pointer}
   .opt input{display:none}
+  .opt.col{flex-direction:column;align-items:stretch;gap:8px;cursor:default}
+  .chips{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .chips button{border:0;border-radius:10px;padding:8px 2px;font:inherit;font-size:13px;background:var(--panel2);color:var(--ink);cursor:pointer}
+  .chips button.on{background:var(--green);color:#fff}
   .sw{position:relative;width:46px;height:26px;border-radius:99px;background:var(--grey);transition:background .15s;flex:none}
   .sw::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 2px 0 rgba(0,0,0,.15);transition:transform .15s}
   .opt input:checked + .sw{background:var(--green)}
@@ -365,6 +369,7 @@
     <h2>Paramètres</h2>
     <div class="mid opts">
       <label class="opt"><span>🔊 Sons</span><input type="checkbox" id="optSound"><i class="sw"></i></label>
+      <div class="opt col"><span>🪙 Son des pièces</span><div class="chips" id="coinChips"></div></div>
       <label class="opt"><span>🎵 Musique</span><input type="checkbox" id="optMusic"><i class="sw"></i></label>
       <label class="opt"><span>📳 Vibrations</span><input type="checkbox" id="optVibe"><i class="sw"></i></label>
       <label class="opt"><span>🧪 Test : 1 tape = 50</span><input type="checkbox" id="optX50"><i class="sw"></i></label>
@@ -620,7 +625,7 @@ function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add(
 
 /* ================= Paramètres (sons, musique, vibrations) ================= */
 const SET_KEY = 'spongeTap.settings';
-const Settings = Object.assign({sound:true, music:true, vibration:true, x50:false},
+const Settings = Object.assign({sound:true, music:true, vibration:true, x50:false, coinSound:'ding'},
   (()=>{ try{ return JSON.parse(localStorage.getItem(SET_KEY)) || {}; }catch(e){ return {}; } })());
 if(localStorage.getItem('spongeTap.muted') === '1'){ Settings.sound = false; localStorage.removeItem('spongeTap.muted'); }
 const saveSettings = () => localStorage.setItem(SET_KEY, JSON.stringify(Settings));
@@ -641,6 +646,11 @@ function haptic(pattern = 15){
   hapticLabel.click();
 }
 
+// variantes du son des pièces ('mix' = une au hasard à chaque fois, toujours en dernier)
+const COIN_STYLES = [
+  {id:'ding', name:'Ding'}, {id:'bell', name:'Clochette'}, {id:'metal', name:'Métal'},
+  {id:'pop', name:'Goutte'}, {id:'rise', name:'Gamme'}, {id:'mix', name:'Mélange'},
+];
 /* ================= Sons (10 squish mouillés, choisis au hasard) + musique ================= */
 const Snd = {
   ctx:null, bufs:[], last:-1, musicBuf:null, musicSrc:null, musicGain:null,
@@ -708,6 +718,7 @@ const Snd = {
       src.stop(now + 0.45);
     }
   },
+  SQUISH_VOL: 0.6,                                       // volume général du bruitage de l'éponge
   squish(vol = 1){
     if(this.muted || !this.ctx || !this.bufs.length || this.ctx.state !== 'running') return;
     let i; do{ i = Math.floor(Math.random()*this.bufs.length); } while(this.bufs.length > 1 && i === this.last);
@@ -715,19 +726,45 @@ const Snd = {
     const src = this.ctx.createBufferSource(), g = this.ctx.createGain();
     src.buffer = this.bufs[i];
     src.playbackRate.value = 0.9 + Math.random()*0.22;   // légère variation de hauteur
-    g.gain.value = (0.75 + Math.random()*0.25) * vol;
+    g.gain.value = (0.75 + Math.random()*0.25) * vol * this.SQUISH_VOL;
     src.connect(g).connect(this.ctx.destination); src.start();
   },
-  // petit "ding" doux quand un billet arrive dans le compteur (limité pour ne pas saturer)
-  lastCoin:0,
-  coin(){
-    if(this.muted || !this.ctx || this.ctx.state !== 'running') return;
-    const now = this.ctx.currentTime; if(now - this.lastCoin < 0.05) return; this.lastCoin = now;
-    const g = this.ctx.createGain(); g.connect(this.ctx.destination);
-    g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.12, now+0.005); g.gain.exponentialRampToValueAtTime(0.0001, now+0.18);
-    const base = 1300 + Math.random()*250;
-    [1, 1.5].forEach((m,i)=>{ const o = this.ctx.createOscillator(); o.type='sine';
-      o.frequency.setValueAtTime(base*m, now + i*0.04); o.connect(g); o.start(now + i*0.04); o.stop(now + 0.2); });
+  // Son de l'argent qui arrive dans le compteur (limité pour ne pas saturer). Variante choisie dans les Paramètres.
+  // Les billets sonnent un peu plus grave que les pièces (sauf « Ding », gardé à l'identique).
+  lastCoin:0, streak:0,
+  note(f, at, dur, vol, type = 'sine', to = 0){
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, at); if(to) o.frequency.exponentialRampToValueAtTime(to, at + dur*0.6);
+    g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(vol, at + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+    o.connect(g).connect(this.ctx.destination); o.start(at); o.stop(at + dur + 0.02);
+  },
+  coin(isBill = false, style = Settings.coinSound, preview = false){
+    if((this.muted && !preview) || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime; if(now - this.lastCoin < 0.05 && !preview) return;
+    this.streak = now - this.lastCoin < 0.6 ? this.streak + 1 : 0; this.lastCoin = now;
+    if(style === 'mix') style = COIN_STYLES[Math.floor(Math.random() * (COIN_STYLES.length - 1))].id;
+    const k = isBill ? 0.8 : 1, r = 1 + (Math.random() - 0.5)*0.06;
+    if(style === 'bell'){                                  // clochette : longue et cristalline
+      [[1, .1], [2.76, .045], [5.4, .02]].forEach(([m, v])=>this.note(1050*k*r*m, now, 0.42/Math.sqrt(m), v));
+    } else if(style === 'metal'){                          // pièce : deux tintements métalliques rapprochés
+      [0, 0.055].forEach((d, i)=>[[1, .075], [1.48, .05], [2.13, .03]].forEach(([m, v])=>this.note((i ? 2500 : 2100)*k*r*m, now + d, 0.11, v, 'triangle')));
+    } else if(style === 'pop'){                            // goutte : petit « plop » rond
+      this.note(420*k*r, now, 0.12, 0.2, 'sine', 1150*k*r);
+    } else if(style === 'rise'){                           // gamme : monte d'une note à chaque pièce ramassée à la suite
+      const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24], f = 660*k*Math.pow(2, scale[Math.min(this.streak, scale.length - 1)]/12);
+      this.note(f, now, 0.22, 0.12); this.note(f*2, now, 0.14, 0.04);
+    } else {                                               // ding : le son d'origine
+      const g = this.ctx.createGain(); g.connect(this.ctx.destination);
+      g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.12, now+0.005); g.gain.exponentialRampToValueAtTime(0.0001, now+0.18);
+      const base = 1300 + Math.random()*250;
+      [1, 1.5].forEach((m,i)=>{ const o = this.ctx.createOscillator(); o.type='sine';
+        o.frequency.setValueAtTime(base*m, now + i*0.04); o.connect(g); o.start(now + i*0.04); o.stop(now + 0.2); });
+    }
+  },
+  // écoute d'une variante depuis les Paramètres : 4 pièces puis 1 billet
+  preview(style){
+    this.streak = 0; this.lastCoin = 0;
+    for(let i = 0; i < 5; i++) setTimeout(()=>this.coin(i === 4, style, true), i*130);
   }
 };
 // pause de l'audio quand l'appli passe en arrière-plan
@@ -747,6 +784,15 @@ for(const [id,key] of Object.entries(opts)){
     if(key === 'vibration' && Settings.vibration) haptic(30);
   });
 }
+function renderCoinChips(){
+  $('coinChips').innerHTML = COIN_STYLES.map(s=>`<button data-s="${s.id}" class="${s.id === Settings.coinSound ? 'on' : ''}">${s.name}</button>`).join('');
+}
+renderCoinChips();
+$('coinChips').addEventListener('click', e=>{
+  const id = e.target.dataset.s; if(!id) return;
+  Settings.coinSound = id; saveSettings(); renderCoinChips();
+  Snd.unlock(); Snd.preview(id);
+});
 $('gear').addEventListener('click', ()=>{ Snd.unlock(); $('settings').classList.add('show'); });
 $('settingsOk').addEventListener('click', ()=>$('settings').classList.remove('show'));
 $('settings').addEventListener('click', e=>{ if(e.target.id === 'settings') $('settings').classList.remove('show'); });
@@ -966,7 +1012,7 @@ function collect(b){
   ], {duration:520 + Math.random()*160, easing:'cubic-bezier(.45,0,.7,1)', fill:'forwards'}).onfinish = ()=>{
     b.remove();
     addMoney(info.value);
-    Snd.coin();
+    Snd.coin(!b.classList.contains('piece'));
     const m = $('moneyPill'); m.classList.remove('pulse'); void m.offsetWidth; m.classList.add('pulse');
     if(!pendingRender){ pendingRender = true; requestAnimationFrame(()=>{ pendingRender = false; render(); }); }
   };
