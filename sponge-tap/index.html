@@ -932,7 +932,7 @@ function billClass(d){
   if(d >= 20)   return 'c20';
   return '';
 }
-const BILL_W = 46, BILL_H = 26, MAX_GROUND = 100, FUSE_COUNT = 20;
+const BILL_W = 46, BILL_H = 26, MAX_GROUND = 100;
 const bills = new Map();                      // élément -> {value, timer}
 const pendingValue = () => { let s = 0; for(const b of bills.values()) s += b.value; return s; };
 
@@ -964,25 +964,13 @@ function dropBills(list, cx, cy, r){
     bills.set(b, {value: d});
     b.addEventListener('pointerdown', e=>{ e.preventDefault(); e.stopPropagation(); Snd.unlock(); collect(b); });
   }
-  while(bills.size > MAX_GROUND) fuseBills();
+  // au-delà de MAX_GROUND, les plus anciens partent tout seuls dans le compteur
+  while(bills.size > MAX_GROUND) collect(bills.keys().next().value);
 }
 // comme makeBills, mais ce qui ne rentre pas dans 10 coupures est ajouté à la première : rien n'est perdu
 function exactBills(total){
   const list = makeBills(total);
   return {list, rest: Math.floor(total) - list.reduce((a, b) => a + b, 0)};
-}
-// L'argent reste au sol tant qu'on ne le ramasse pas. Au-delà de MAX_GROUND, les FUSE_COUNT plus anciens
-// fusionnent sur place en quelques coupures plus grosses (même montant total).
-function fuseBills(){
-  const old = [...bills.keys()].slice(0, FUSE_COUNT);
-  const {list, rest} = exactBills(old.reduce((s, b) => s + bills.get(b).value, 0));
-  old.forEach((b, i)=>{
-    if(i >= list.length){ bills.delete(b); b.remove(); return; }
-    const d = list[i], lbl = denomLabel(d);
-    b.className = 'bill ' + billClass(d) + (lbl.length > 3 ? ' long' : '');
-    b.firstElementChild.textContent = lbl;
-    bills.get(b).value = d + (i === 0 ? rest : 0);
-  });
 }
 // argent laissé au sol lors de la dernière partie
 function restoreGround(){
