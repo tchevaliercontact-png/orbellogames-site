@@ -499,13 +499,15 @@ function spongeHTML(t, d = (t === S.tier ? S.design : 0)){
    Unité interne : le millième de dollar (0,1 centime). 10 = 1 centime, 1000 = $1.
    Démarrage : $0.010 par barre, 100 pressions par barre.
    Valeur : +0,1 centime par niveau sur les 10 premiers niveaux, puis accélère doucement.
-   Efficacité : -1 pression par niveau (100 → 99 → 98 … jusqu'à 10).
+   Efficacité : -4 à -5 pressions par niveau (100 → 96 → 92 …).
    Niveau de l'éponge : gagner un montant cible avec l'éponge actuelle la fait évoluer. */
 const PIPS = 5, SAVE_KEY = 'spongeTap.v2';
 const KEYS = ['btn','eff','auto','off'];
-const UPG = { btn:{base:20, growth:1.30}, eff:{base:190, growth:1.32}, auto:{base:610, growth:1.32}, off:{base:950, growth:1.32} };
+// coûts de départ (millièmes de $) et croissance par niveau : g1 pour la 1re éponge, g2 pour les suivantes
+const UPG = { btn:{base:16.6, g1:1.216, g2:1.904}, eff:{base:183.3, g1:1.509, g2:1.54}, auto:{base:610, g1:1.306, g2:1.329}, off:{base:950, g1:1.306, g2:1.329} };
 const freshStats = () => ({taps:0, frenzies:0, golds:0, bubbles:0, total:0, offline:0, bestStreak:0});
-const fresh = () => ({money:0, earned:0, tier:0, design:0, lv:{btn:0,eff:0,auto:0,off:0}, presses:0, bars:0, lastSeen:Date.now(),
+const ECO = 2;   // version de l'économie
+const fresh = () => ({eco:ECO, money:0, earned:0, tier:0, design:0, lv:{btn:0,eff:0,auto:0,off:0}, presses:0, bars:0, lastSeen:Date.now(),
   stats:freshStats(), ach:{}, daily:{last:'', streak:0}, tuto:0});
 const saved = load() || {};
 let S = Object.assign(fresh(), saved);
@@ -513,30 +515,46 @@ S.lv = Object.assign(fresh().lv, S.lv);
 S.stats = Object.assign(freshStats(), S.stats);
 if(saved.tuto === undefined && (saved.bars > 0 || S.lv.btn > 0)) S.tuto = 9;   // joueur déjà lancé : pas de tutoriel
 if(saved.design === undefined) S.design = Math.min(4, Math.floor(S.lv.btn / 5));   // ancienne sauvegarde : designs déjà gagnés
+// sauvegarde de l'ancienne économie : les montants ne sont plus comparables. On garde l'éponge atteinte,
+// l'argent et les améliorations repartent de zéro.
+const ecoMigrated = saved.eco !== ECO && (saved.bars > 0 || saved.money > 0);
+if(saved.eco !== ECO) Object.assign(S, {eco:ECO, money:0, earned:0, design:0, presses:0, lv:fresh().lv});
 delete S.gems;                                   // ancienne version avec diamants
 
-/* Paliers : tous les 5 niveaux d'une carte, gros bonus
-   Valeur     : chaque barre rapporte ×2 (+ nouveau design de l'éponge, 5 designs par éponge)
+/* Progression (réf. : captures du 15/12). À chaque nouvelle éponge, les 4 cartes repartent au niveau 0.
+   Les cartes sont bloquées à LEVEL_CAP niveaux : 20 pour la 1re éponge, puis de plus en plus haut.
+   Paliers tous les 5 niveaux :
+   Valeur     : ×2, puis ×1,5 / ×1,7 / ×1,4 … (+ nouveau design de l'éponge, 5 designs par éponge)
    Efficacité : -20 % de pressions par barre (jusqu'au minimum de 5)
    Auto-tap   : +50 % de vitesse de base par palier
-   Hors ligne : +100 % de gain hors ligne par palier */
+   Hors ligne : +25 % de gain hors ligne par palier */
 const milestones = k => Math.floor(S.lv[k] / 5);
 const DESIGNS = 5;
-const barValue = () => Math.floor(10 * (1 + S.lv.btn*0.1) * Math.pow(2, milestones('btn')) * Math.pow(2, S.tier));
+const LEVEL_CAP = [20, 25, 25, 30, 30, 35, 40, 40, 45, 45, 50, 50];
+const levelCap = () => LEVEL_CAP[S.tier];
+const first = () => S.tier === 0;                                  // la 1re éponge progresse plus doucement
+const TIER_MULT = 4.2;                                             // valeur et coûts de départ d'une éponge à l'autre
+const PACE = 1.1;                                                  // à partir de la 3e, les coûts montent un peu plus vite
+const VALUE_MULT = [1, 2, 3, 5, 7, 10, 14, 20, 28, 40, 56];        // multiplicateur total après chaque palier de Valeur
+const barValue = () => Math.floor(10 * Math.pow(TIER_MULT, S.tier) * (1 + S.lv.btn * (first() ? 0.1 : 0.21)) * VALUE_MULT[milestones('btn')] + 1e-6);
 const MIN_PRESSES = 5;
-const pressesNeeded = () => Math.max(MIN_PRESSES, Math.round((100 - Math.min(S.lv.eff, 90)) * Math.pow(0.8, milestones('eff'))));
-const autoRate = () => S.lv.auto * 0.3 * (1 + 0.5 * milestones('auto'));
-const cost = k => Math.ceil(UPG[k].base * Math.pow(UPG[k].growth, S.lv[k]) / 10) * 10;   // arrondi au centime supérieur
-const maxed = k => k === 'eff' && pressesNeeded() <= MIN_PRESSES;
-// Montant à gagner avec chaque éponge pour passer à la suivante (en millièmes de $).
-// Calibré par simulation avec les paliers : ~36 min pour la 1re, puis chaque éponge prend un peu plus longtemps
-// (40, 45, 52, 60, 70, 80, 92, 105, 120, 135 min pour un joueur actif, ~14 h au total).
-const TARGETS = [347000, 3.76e11, 3.79e13, 6.69e14, 8.55e15, 9.53e16, 9.0e17, 7.35e18, 6.74e19, 5.25e20, 4.07e21];
+const pressesNeeded = () => Math.max(MIN_PRESSES, Math.round(Math.floor(100 - S.lv.eff * (first() ? 4 : 4.6)) * Math.pow(0.8, milestones('eff'))));
+const autoRate = () => S.lv.auto * (first() ? 0.55 : 1.25) * (1 + 0.5 * milestones('auto'));
+function cost(k){
+  const u = UPG[k], n = S.lv[k];
+  // Valeur : le prix grimpe vite sur les 6 premiers niveaux, puis +20 % par niveau
+  const grow = first() ? Math.pow(u.g1, n) : k === 'btn' ? Math.pow(u.g2, Math.min(n, 6)) * Math.pow(1.2, Math.max(0, n - 6)) : Math.pow(u.g2, n);
+  return Math.ceil(u.base * Math.pow(TIER_MULT, S.tier) * Math.pow(PACE, Math.max(0, S.tier - 1)) * grow / 10) * 10;   // centime supérieur
+}
+const maxed = k => S.lv[k] >= levelCap() || (k === 'eff' && pressesNeeded() <= MIN_PRESSES);
+// Montant à gagner avec chaque éponge pour passer à la suivante (en millièmes de $) : $41.85, $234, puis calibré
+// par simulation : ~22, 35, 40, 44, 48, 53, 58, 64, 70, 77, 85 min pour un joueur actif (~10 h au total).
+const TARGETS = [41850, 234000, 1.72e6, 6.73e6, 4.23e7, 6.91e8, 2.68e10, 7.74e12, 1.36e14, 6.39e14, 4.95e15];
 const tierTarget = () => TARGETS[Math.min(S.tier, TARGETS.length-1)];
-// Hors ligne : pressions/s quand le jeu est fermé (0,3 par niveau, ×(1 + paliers), + la moitié de l'auto-tap), 4 h maximum
-const OFFLINE_MAX_H = 4;
-const offlinePressRate = () => S.lv.off ? S.lv.off * 0.3 * (1 + milestones('off')) + autoRate() * 0.5 : 0;
-const offlinePerSec = () => offlinePressRate() / pressesNeeded() * barValue();
+// Hors ligne : une absence complète (4 h) rapporte au plus la moitié de l'objectif de l'éponge (carte au niveau max)
+const OFFLINE_MAX_H = 4, OFFLINE_MAX_SHARE = 0.5;
+const offlineWeight = n => n * (1 + 0.25 * Math.floor(n / 5));
+const offlinePerSec = () => tierTarget() * OFFLINE_MAX_SHARE * offlineWeight(S.lv.off) / offlineWeight(levelCap()) / (OFFLINE_MAX_H * 3600);
 // combo : taper vite fait monter le multiplicateur (×2 à x100, puis Frénésie)
 let combo = 0, lastTap = 0;
 const FRENZY_AT = 100, FRENZY_MS = 8000, FRENZY_MULT = 3, GOLD_MS = 15000, GOLD_MULT = 10;
@@ -739,6 +757,34 @@ function randomPointOnSponge(){
   const r = stage.getBoundingClientRect(), s = spongeEl.querySelector('img').getBoundingClientRect();
   return { x: s.left - r.left + s.width*(0.3 + Math.random()*0.4), y: s.top - r.top + s.height*(0.25 + Math.random()*0.5) };
 }
+// Auto-tap rapide : au plus 12 pressions animées par seconde, les autres sont seulement comptées,
+// et l'argent des barres est regroupé (un lot de billets toutes les 0,35 s au plus).
+let autoPay = 0, autoPayLabel = '', lastAutoPay = 0, lastAutoShow = 0;
+function autoPress(n, now){
+  if(n > 0 && now - lastAutoShow >= 80){ lastAutoShow = now; n--; press(0, 0, true); }
+  if(n > 0){
+    S.presses += n;
+    const need = pressesNeeded(), full = Math.floor(S.presses / need);
+    if(full){ S.presses -= full * need; finishBars(full, true); }
+    render();
+  }
+  if(autoPay && now - lastAutoPay >= 350){
+    lastAutoPay = now;
+    const v = autoPay; autoPay = 0; payout(v, autoPayLabel);
+  }
+}
+function finishBars(count, auto){
+  S.bars += count;
+  // multiplicateurs : combo (si on tape), billet doré ×10, frénésie ×3
+  const parts = [];
+  const cm = auto && performance.now()-lastTap > 450 ? 1 : comboMult();
+  if(cm > 1.005) parts.push(`combo ×${cm.toFixed(2).replace(/0$/,'')}`);
+  if(goldOn())   parts.push(`doré ×${GOLD_MULT}`);
+  if(frenzyOn()) parts.push(`frénésie ×${FRENZY_MULT}`);
+  const v = barValue() * count * cm * (goldOn() ? GOLD_MULT : 1) * (frenzyOn() ? FRENZY_MULT : 1);
+  if(auto){ autoPay += v; autoPayLabel = parts.join(' · '); }
+  else payout(v, parts.join(' · '));   // l'argent arrive quand les billets rejoignent le compteur
+}
 function press(x, y, auto){
   S.presses++;
   if(auto){
@@ -757,17 +803,7 @@ function press(x, y, auto){
   spongeEl.classList.add('squish');
   clearTimeout(press._t); press._t = setTimeout(()=>spongeEl.classList.remove('squish'), 80);
   bubbles(x, y, auto ? 2 : 3);
-  if(S.presses >= pressesNeeded()){
-    S.presses = 0; S.bars++;
-    // multiplicateurs : combo (si on tape), billet doré ×10, frénésie ×3
-    const parts = [];
-    const cm = auto && performance.now()-lastTap > 450 ? 1 : comboMult();
-    if(cm > 1.005) parts.push(`combo ×${cm.toFixed(2).replace(/0$/,'')}`);
-    if(goldOn())   parts.push(`doré ×${GOLD_MULT}`);
-    if(frenzyOn()) parts.push(`frénésie ×${FRENZY_MULT}`);
-    const mult = cm * (goldOn() ? GOLD_MULT : 1) * (frenzyOn() ? FRENZY_MULT : 1);
-    payout(barValue() * mult, parts.join(' · '));   // l'argent arrive quand les billets rejoignent le compteur
-  }
+  if(S.presses >= pressesNeeded()){ S.presses = 0; finishBars(1, auto); }
   render();
 }
 function showCombo(){
@@ -994,14 +1030,14 @@ let upgReward = 0;
 function milestone(k){
   haptic([20,30,20,30,50]);
   if(k === 'btn'){
-    // Valeur : chaque barre ×2 + nouveau design de l'éponge (fenêtre comme sur la référence)
+    // Valeur : gros multiplicateur + nouveau design de l'éponge (fenêtre comme sur la référence)
     const newDesign = S.design < DESIGNS - 1;
     if(newDesign) S.design++;
     renderSponge(); Achievements.check();
     $('upgPic').innerHTML = spongeHTML(S.tier)
       + '<div class="stars"><i style="left:6%;top:18%">★</i><i style="right:8%;top:8%;animation-delay:.5s">★</i><i style="left:12%;bottom:4%;animation-delay:.9s">★</i><i style="right:4%;bottom:16%;animation-delay:.3s">★</i></div>';
     $('upgTitle').textContent = newDesign ? 'NOUVEAU DESIGN' : 'PALIER ATTEINT';
-    $('upgSub').textContent = `DESIGN ${S.design+1}/${DESIGNS} · CHAQUE BARRE ×2`;
+    $('upgSub').textContent = `DESIGN ${S.design+1}/${DESIGNS} · CHAQUE BARRE ×${String(+(VALUE_MULT[milestones('btn')] / VALUE_MULT[milestones('btn') - 1]).toFixed(1)).replace('.', ',')}`;
     upgReward = barValue() * 5;                         // petit cadeau : 5 barres
     $('upgAmt').textContent = '+' + fmtFine(upgReward);
     $('upg').classList.add('show'); confetti();
@@ -1010,7 +1046,7 @@ function milestone(k){
   const msg = {
     eff:  `⭐ Palier Efficacité ! −20 % de pressions (${pressesNeeded()} par barre)`,
     auto: `⭐ Palier Auto-tap ! Vitesse de base +50 % (${(+autoRate().toFixed(1))}/sec)`,
-    off:  `⭐ Palier Hors ligne ! Gains hors ligne ×${1 + milestones('off')}`,
+    off:  `⭐ Palier Hors ligne ! ${fmt(offlinePerSec() * 3600)} par heure`,
   }[k];
   toast(msg); confetti();
 }
@@ -1028,9 +1064,12 @@ $('upgAd').addEventListener('click', ()=>Ads.rewarded(()=>claimUpg(3)));
 for(const k of KEYS) $('b-'+k).addEventListener('click', ()=>buy(k));
 
 function evolve(){
-  S.tier++; S.earned = 0; S.design = 0; save(); Achievements.check();
+  S.tier++; S.earned = 0; S.design = 0; S.presses = 0; acc = 0;
+  S.lv = fresh().lv;                                  // nouvelle éponge : les améliorations du bas repartent à 0
+  for(const k of KEYS){ clearTimeout(freeTimers[k]); $('c-'+k).classList.remove('offer'); }
+  save(); Achievements.check();
   $('evoName').textContent = SPONGES[S.tier].name;
-  $('evoSub').textContent = `Niveau ${S.tier+1}/12 · valeur ×2`;
+  $('evoSub').textContent = `Niveau ${S.tier+1}/12 · améliorations remises à 0`;
   $('evoPic').innerHTML = spongeHTML(S.tier);
   $('evo').classList.add('show'); confetti();
   haptic([40,40,80]);
@@ -1147,7 +1186,7 @@ let acc = 0, last = performance.now();
 function loop(now){
   const dt = Math.min(1,(now-last)/1000); last = now;
   acc += autoRate()*dt;
-  let g = 0; while(acc >= 1 && g++ < 50){ acc -= 1; press(0,0,true); }
+  const n = Math.floor(acc); acc -= n; autoPress(n, now);
   if(frenzyUntil && now >= frenzyUntil) endFrenzy();
   if(combo && !frenzyOn() && now - lastTap > 600){ combo = 0; $('combo').classList.remove('on'); }
   if(frenzyOn() && now - lastTap > 600) $('combo').classList.remove('on');
@@ -1188,7 +1227,7 @@ $('awayOk').addEventListener('click', ()=>{
 // les billets encore au sol (et le gain hors ligne pas encore récupéré) sont comptés dans la sauvegarde
 function save(){
   if(!document.hidden) S.lastSeen = Date.now();
-  try{ localStorage.setItem(SAVE_KEY, JSON.stringify({...S, money: S.money + pendingValue() + awayGain + upgReward})); }catch(e){}
+  try{ localStorage.setItem(SAVE_KEY, JSON.stringify({...S, money: S.money + pendingValue() + Math.floor(autoPay) + awayGain + upgReward})); }catch(e){}
 }
 function load(){ try{ return JSON.parse(localStorage.getItem(SAVE_KEY)); }catch(e){ return null; } }
 setInterval(save, 2000);
@@ -1199,7 +1238,7 @@ document.addEventListener('visibilitychange', ()=>{
 window.addEventListener('pagehide', ()=>{ S.lastSeen = Date.now(); save(); });
 $('reset').addEventListener('click', ()=>{
   if(confirm('Recommencer la partie depuis le début ?')){
-    clearBills(false); S = fresh(); S.tuto = 9; awayGain = 0; endFrenzy(); goldUntil = 0; save(); Daily.refresh();
+    clearBills(false); autoPay = 0; S = fresh(); S.tuto = 9; awayGain = 0; endFrenzy(); goldUntil = 0; save(); Daily.refresh();
     renderSponge(); renderPips(); render();
     $('settings').classList.remove('show');
   }
@@ -1394,7 +1433,7 @@ renderSponge(); renderPips(); render();
 Daily.refresh();
 setTimeout(()=>{
   $('splash')?.remove();
-  const go = () => { checkOffline(); Tuto.start(); GameServices.init(); };
+  const go = () => { if(ecoMigrated) toast('Nouvelle progression : argent et améliorations remis à zéro'); checkOffline(); Tuto.start(); GameServices.init(); };
   if(Age.known()) go(); else Age.ask(go);
 }, SPLASH_MS);
 </script>
