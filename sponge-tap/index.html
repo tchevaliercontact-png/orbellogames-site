@@ -193,7 +193,7 @@
     color:#ffd157;-webkit-text-stroke:5px var(--ink);paint-order:stroke fill;animation:up 1s ease-out forwards}
   .float small{display:block;text-align:center;font-size:14px;color:#fff;-webkit-text-stroke:4px var(--ink)}
   @keyframes up{0%{opacity:0;transform:translate(-50%,-20%) scale(.7)}15%{opacity:1;transform:translate(-50%,-60%) scale(1.05)}100%{opacity:0;transform:translate(-50%,-200%)}}
-  /* événements : billet doré, bulle géante, frénésie */
+  /* événements : billet doré, bulle géante */
   .golden{position:absolute;left:0;top:0;width:72px;height:40px;z-index:6;cursor:pointer;border-radius:6px;border:3px solid var(--ink);
     background:linear-gradient(135deg,#fff3a6,#ffd23f 40%,#f0a800);display:grid;place-items:center;font-size:15px;font-weight:700;color:#7a4b00;
     box-shadow:0 0 18px 4px rgba(255,214,60,.85),0 3px 0 rgba(0,0,0,.2);animation:gshine .6s ease-in-out infinite alternate}
@@ -210,11 +210,7 @@
   #boosts{position:absolute;top:6px;left:50%;transform:translateX(-50%);display:flex;gap:6px;z-index:7;pointer-events:none}
   .boost{background:#fff;border-radius:99px;padding:3px 10px;font-size:13px;box-shadow:0 3px 0 rgba(0,0,0,.12);white-space:nowrap}
   .boost.gold{background:#ffd23f;color:#5b3a00}
-  .boost.fire{background:#ff6a3d;color:#fff}
-  #sponge.frenzy .in{animation:frenzy .5s ease-in-out infinite alternate}
-  @keyframes frenzy{from{filter:drop-shadow(0 0 10px #ffcf3a) drop-shadow(0 0 22px #ff7a2e)}to{filter:drop-shadow(0 0 20px #ffe680) drop-shadow(0 0 40px #ff5a1e)}}
   #combo{white-space:nowrap}
-  #combo.fire{color:#ffd23f;font-size:28px}
   .modal .pic.small{height:96px}
   .modal .pic.small img{height:100%}
   .bubble{position:absolute;pointer-events:none;border-radius:50%;z-index:3;background:rgba(255,255,255,.75);border:2px solid rgba(255,255,255,.95);
@@ -513,7 +509,7 @@ const PIPS = 5, SAVE_KEY = 'spongeTap.v2';
 const KEYS = ['btn','eff','auto','off'];
 // coûts de départ (millièmes de $) et croissance par niveau : g1 pour la 1re éponge, g2 pour les suivantes
 const UPG = { btn:{base:16.6, g1:1.216, g2:1.904}, eff:{base:183.3, g1:1.509, g2:1.54}, auto:{base:610, g1:1.306, g2:1.329}, off:{base:950, g1:1.306, g2:1.329} };
-const freshStats = () => ({taps:0, frenzies:0, golds:0, bubbles:0, total:0, offline:0, bestStreak:0});
+const freshStats = () => ({taps:0, golds:0, bubbles:0, total:0, offline:0, bestStreak:0});
 const ECO = 2;   // version de l'économie
 const fresh = () => ({eco:ECO, money:0, earned:0, tier:0, design:0, lv:{btn:0,eff:0,auto:0,off:0}, presses:0, bars:0, lastSeen:Date.now(),
   stats:freshStats(), ach:{}, daily:{last:'', streak:0}, tuto:0});
@@ -563,12 +559,11 @@ const tierTarget = () => TARGETS[Math.min(S.tier, TARGETS.length-1)];
 const OFFLINE_MAX_H = 4, OFFLINE_MAX_SHARE = 0.5;
 const offlineWeight = n => n * (1 + 0.25 * Math.floor(n / 5));
 const offlinePerSec = () => tierTarget() * OFFLINE_MAX_SHARE * offlineWeight(S.lv.off) / offlineWeight(levelCap()) / (OFFLINE_MAX_H * 3600);
-// combo : taper vite fait monter le multiplicateur (×2 à x100, puis Frénésie)
+// combo : taper vite fait monter le multiplicateur (×2 à x100, puis il reste à ×2)
 let combo = 0, lastTap = 0;
-const FRENZY_AT = 100, FRENZY_MS = 8000, FRENZY_MULT = 3, GOLD_MS = 15000, GOLD_MULT = 10;
-let frenzyUntil = 0, goldUntil = 0;
-const comboMult = () => 1 + Math.min(combo, FRENZY_AT) * 0.01;
-const frenzyOn = () => performance.now() < frenzyUntil;
+const COMBO_MAX = 100, GOLD_MS = 15000, GOLD_MULT = 10;
+let goldUntil = 0;
+const comboMult = () => 1 + Math.min(combo, COMBO_MAX) * 0.01;
 const goldOn = () => performance.now() < goldUntil;
 
 const UNITS = ['K','M','B','T','Qa','Qi','Sx','Sp','Oc','No','Dc'];
@@ -818,13 +813,12 @@ function autoPress(n, now){
 }
 function finishBars(count, auto){
   S.bars += count;
-  // multiplicateurs : combo (si on tape), billet doré ×10, frénésie ×3
+  // multiplicateurs : combo (si on tape), billet doré ×10
   const parts = [];
   const cm = auto && performance.now()-lastTap > 450 ? 1 : comboMult();
   if(cm > 1.005) parts.push(`combo ×${cm.toFixed(2).replace(/0$/,'')}`);
   if(goldOn())   parts.push(`doré ×${GOLD_MULT}`);
-  if(frenzyOn()) parts.push(`frénésie ×${FRENZY_MULT}`);
-  const v = barValue() * count * cm * (goldOn() ? GOLD_MULT : 1) * (frenzyOn() ? FRENZY_MULT : 1);
+  const v = barValue() * count * cm * (goldOn() ? GOLD_MULT : 1);
   if(auto){ autoPay += v; autoPayLabel = parts.join(' · '); }
   else payout(v, parts.join(' · '));   // l'argent arrive quand les billets rejoignent le compteur
 }
@@ -852,24 +846,12 @@ function press(x, y, auto){
 }
 function showCombo(){
   const c = $('combo');
-  if(combo >= FRENZY_AT && !frenzyOn()) startFrenzy();
   if(combo >= 3){
-    c.textContent = frenzyOn() ? 'FRÉNÉSIE x' + combo : 'x' + combo; c.classList.add('on');
+    c.textContent = 'x' + combo; c.classList.add('on');
     c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump');
     const r = $('ring'); r.classList.remove('go'); void r.offsetWidth; r.classList.add('go');
-    r.style.borderColor = frenzyOn() ? '#ff6a3d' : combo >= 70 ? '#ffd157' : combo >= 30 ? '#9fdcff' : 'rgba(255,255,255,.9)';
+    r.style.borderColor = combo >= 70 ? '#ffd157' : combo >= 30 ? '#9fdcff' : 'rgba(255,255,255,.9)';
   }
-}
-function startFrenzy(){
-  frenzyUntil = performance.now() + FRENZY_MS;
-  S.stats.frenzies++; Achievements.check();
-  spongeEl.classList.add('frenzy'); $('combo').classList.add('fire');
-  haptic([30,30,30,30,60]);
-  toast('🔥 FRÉNÉSIE ! Tout rapporte ×3 pendant 8 s');
-}
-function endFrenzy(){
-  frenzyUntil = 0; combo = 0;
-  spongeEl.classList.remove('frenzy'); $('combo').classList.remove('fire','on');
 }
 function payout(v, label){
   const r = stage.getBoundingClientRect(), cx = r.width/2, cy = r.height*0.5;
@@ -1256,22 +1238,19 @@ function sparkle(x, y){
 // badges des bonus en cours (en haut de la scène)
 let boostKey = '';
 function renderBoosts(now){
-  const g = Math.ceil((goldUntil - now) / 1000), f = Math.ceil((frenzyUntil - now) / 1000);
-  const key = `${g > 0 ? g : 0}|${f > 0 ? f : 0}`;
+  const g = Math.ceil((goldUntil - now) / 1000);
+  const key = `${g > 0 ? g : 0}`;
   if(key === boostKey) return; boostKey = key;
-  $('boosts').innerHTML = (g > 0 ? `<div class="boost gold">💰 ×${GOLD_MULT} · ${g}s</div>` : '')
-                        + (f > 0 ? `<div class="boost fire">🔥 ×${FRENZY_MULT} · ${f}s</div>` : '');
+  $('boosts').innerHTML = (g > 0 ? `<div class="boost gold">💰 ×${GOLD_MULT} · ${g}s</div>` : '');
 }
 
-/* boucle : auto-tap, combo, frénésie, événements */
+/* boucle : auto-tap, combo, événements */
 let acc = 0, last = performance.now();
 function loop(now){
   const dt = Math.min(1,(now-last)/1000); last = now;
   acc += autoRate()*dt;
   const n = Math.floor(acc); acc -= n; autoPress(n, now);
-  if(frenzyUntil && now >= frenzyUntil) endFrenzy();
-  if(combo && !frenzyOn() && now - lastTap > 600){ combo = 0; $('combo').classList.remove('on'); }
-  if(frenzyOn() && now - lastTap > 600) $('combo').classList.remove('on');
+  if(combo && now - lastTap > 600){ combo = 0; $('combo').classList.remove('on'); }
   if(!eventsBlocked()){
     if((nextGold -= dt) <= 0){ nextGold = rnd(150, 270); spawnGolden(); }
     if((nextBubble -= dt) <= 0){ nextBubble = rnd(90, 160); spawnBubble(); }
@@ -1320,7 +1299,7 @@ document.addEventListener('visibilitychange', ()=>{
 window.addEventListener('pagehide', ()=>{ S.lastSeen = Date.now(); save(); });
 $('reset').addEventListener('click', ()=>{
   if(confirm('Recommencer la partie depuis le début ?')){
-    clearBills(false); autoPay = 0; groundSaved = 0; upgReward = 0; S = fresh(); S.tuto = 9; awayGain = 0; endFrenzy(); goldUntil = 0; save(); Daily.refresh();
+    clearBills(false); autoPay = 0; groundSaved = 0; upgReward = 0; S = fresh(); S.tuto = 9; awayGain = 0; combo = 0; $('combo').classList.remove('on'); goldUntil = 0; save(); Daily.refresh();
     renderSponge(); renderPips(); render();
     $('settings').classList.remove('show');
   }
@@ -1470,8 +1449,6 @@ const ACHIEVEMENTS = [
   {id:'taps_100000',   ic:'🦾', name:'Machine à tapes',      desc:'Taper 100 000 fois l\'éponge',        goal:100000,  val:()=>S.stats.taps},
   {id:'first_dollar',  ic:'💵', name:'Premier dollar',       desc:'Gagner $1 au total',                  goal:1000,    val:()=>S.stats.total},
   {id:'millionaire',   ic:'🤑', name:'Millionnaire',         desc:'Gagner $1M au total',                 goal:1e9,     val:()=>S.stats.total},
-  {id:'frenzy_1',      ic:'🔥', name:'Première frénésie',    desc:'Déclencher la frénésie (combo x100)', goal:1,       val:()=>S.stats.frenzies},
-  {id:'frenzy_25',     ic:'🌋', name:'Frénétique',           desc:'Déclencher 25 frénésies',             goal:25,      val:()=>S.stats.frenzies},
   {id:'golden_1',      ic:'💰', name:'Chasseur d\'or',       desc:'Attraper un billet doré',             goal:1,       val:()=>S.stats.golds},
   {id:'golden_25',     ic:'👑', name:'Roi de l\'or',         desc:'Attraper 25 billets dorés',           goal:25,      val:()=>S.stats.golds},
   {id:'bubble_10',     ic:'🫧', name:'Éclate-bulles',        desc:'Éclater 10 bulles géantes',           goal:10,      val:()=>S.stats.bubbles},
