@@ -964,6 +964,32 @@ stage.addEventListener('pointerdown', e=>{
   press(e.clientX - r.left, e.clientY - r.top, false);
 });
 
+/* Ramassage en glissant : le doigt peut partir de n'importe où dans la zone de jeu (éponge, côtés, billet) ;
+   tout l'argent sur son passage part vers le compteur. On teste le trajet entre deux positions,
+   pour ne rien rater quand le doigt va vite. Chaque doigt est suivi séparément. */
+const SWIPE_RADIUS = 30;                      // distance (px) entre le trajet du doigt et le centre du billet
+const swipes = new Map();                     // pointerId -> dernière position
+stage.addEventListener('pointerdown', e=>{
+  if(e.target.closest('button')) return;
+  swipes.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  // la zone de jeu garde le doigt, même si le billet touché au départ disparaît
+  try{ stage.setPointerCapture(e.pointerId); }catch(err){}
+}, true);
+stage.addEventListener('pointermove', e=>{
+  const p = swipes.get(e.pointerId); if(!p) return;
+  const ax = p.x, ay = p.y, vx = e.clientX - ax, vy = e.clientY - ay, len2 = vx*vx + vy*vy;
+  if(len2 < 9) return;                        // simple tremblement du doigt pendant une tape
+  p.x = e.clientX; p.y = e.clientY;
+  const hit = [];
+  for(const b of bills.keys()){
+    const r = b.getBoundingClientRect(), cx = r.left + r.width/2, cy = r.top + r.height/2;
+    const t = Math.max(0, Math.min(1, ((cx - ax)*vx + (cy - ay)*vy) / len2));
+    if(Math.hypot(cx - ax - t*vx, cy - ay - t*vy) <= SWIPE_RADIUS) hit.push(b);
+  }
+  if(hit.length){ hit.forEach(collect); haptic(8); }
+});
+for(const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) stage.addEventListener(ev, e=>swipes.delete(e.pointerId));
+
 function buy(k){
   const c = cost(k), card = $('c-'+k);
   if(S.money < c || maxed(k)){ card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake'); return; }
