@@ -503,14 +503,21 @@ function spongeHTML(t, d = (t === S.tier ? S.design : 0)){
    Unité interne : le millième de dollar (0,1 centime). 10 = 1 centime, 1000 = $1.
    Démarrage : $0.010 par barre, 100 pressions par barre.
    Valeur : +0,1 centime par niveau sur les 10 premiers niveaux, puis accélère doucement.
-   Efficacité : -4 à -5 pressions par niveau (100 → 96 → 92 …).
+   Efficacité : de 100 à 50 pressions par barre, jamais moins.
+   Auto-tap : 10 à 15 taps par seconde au maximum, toujours bien moins que les pressions d'une barre.
    Niveau de l'éponge : gagner un montant cible avec l'éponge actuelle la fait évoluer. */
 const PIPS = 5, SAVE_KEY = 'spongeTap.v2';
 const KEYS = ['btn','eff','auto','off'];
-// coûts de départ (millièmes de $) et croissance par niveau : g1 pour la 1re éponge, g2 pour les suivantes
-const UPG = { btn:{base:16.6, g1:1.216, g2:1.904}, eff:{base:183.3, g1:1.509, g2:1.54}, auto:{base:610, g1:1.306, g2:1.329}, off:{base:950, g1:1.306, g2:1.329} };
+// coûts de départ (millièmes de $) et croissance par niveau, pour la 1re éponge puis pour les suivantes (une valeur par éponge)
+const UPG1 = { btn:[16.6, 1.216], eff:[183.3, 1.22], auto:[610, 1.2], off:[950, 1.2] };
+const UPG2 = { btn:16.6, eff:60, auto:150, off:240 };
+const GROW = {
+  btn: [0, 1.199, 1.161, 1.167, 1.182, 1.155, 1.151, 1.155, 1.141, 1.151, 1.142, 1.142],   // Valeur, après le niveau 6
+  eff: [0, 1.179, 1.151, 1.157, 1.169, 1.177, 1.201, 1.206, 1.217, 1.231, 1.247, 1.247],
+  auto:[0, 1.135, 1.108, 1.121, 1.133, 1.118, 1.12,  1.123, 1.115, 1.123, 1.118, 1.118],
+};
 const freshStats = () => ({taps:0, golds:0, bubbles:0, total:0, offline:0, bestStreak:0});
-const ECO = 2;   // version de l'économie
+const ECO = 3;   // version de l'économie
 const fresh = () => ({eco:ECO, money:0, earned:0, tier:0, design:0, lv:{btn:0,eff:0,auto:0,off:0}, presses:0, bars:0, lastSeen:Date.now(),
   stats:freshStats(), ach:{}, daily:{last:'', streak:0}, tuto:0});
 const saved = load() || {};
@@ -521,16 +528,18 @@ if(saved.tuto === undefined && (saved.bars > 0 || S.lv.btn > 0)) S.tuto = 9;   /
 if(saved.design === undefined) S.design = Math.min(4, Math.floor(S.lv.btn / 5));   // ancienne sauvegarde : designs déjà gagnés
 // sauvegarde de l'ancienne économie : les montants ne sont plus comparables. On garde l'éponge atteinte,
 // l'argent et les améliorations repartent de zéro.
-const ecoMigrated = saved.eco !== ECO && (saved.bars > 0 || saved.money > 0);
-if(saved.eco !== ECO) Object.assign(S, {eco:ECO, money:0, earned:0, design:0, presses:0, lv:fresh().lv});
+const ecoMigrated = saved.eco !== ECO && saved.eco !== 2 && (saved.bars > 0 || saved.money > 0);
+const fromEco2 = saved.eco === 2;                  // économie précédente : montants convertis plus bas, rien n'est perdu
+if(saved.eco !== ECO && !fromEco2) Object.assign(S, {money:0, earned:0, design:0, presses:0, lv:fresh().lv});
+S.eco = ECO;
 delete S.gems;                                   // ancienne version avec diamants
 
 /* Progression (réf. : captures du 15/12). À chaque nouvelle éponge, les 4 cartes repartent au niveau 0.
    Les cartes sont bloquées à LEVEL_CAP niveaux : 20 pour la 1re éponge, puis de plus en plus haut.
    Paliers tous les 5 niveaux :
    Valeur     : ×2, puis ×1,5 / ×1,7 / ×1,4 … (+ nouveau design de l'éponge, 5 designs par éponge)
-   Efficacité : -20 % de pressions par barre (jusqu'au minimum de 5)
-   Auto-tap   : +50 % de vitesse de base par palier
+   Efficacité et Auto-tap : un palier compte comme 2 niveaux de plus. Le maximum (50 pressions, AUTO_MAX taps/s)
+                est atteint au dernier niveau de la carte
    Hors ligne : +25 % de gain hors ligne par palier */
 const milestones = k => Math.floor(S.lv[k] / 5);
 const DESIGNS = 5;
@@ -541,19 +550,30 @@ const TIER_MULT = 4.2;                                             // valeur et 
 const PACE = 1.1;                                                  // à partir de la 3e, les coûts montent un peu plus vite
 const VALUE_MULT = [1, 2, 3, 5, 7, 10, 14, 20, 28, 40, 56];        // multiplicateur total après chaque palier de Valeur
 const barValue = () => Math.floor(10 * Math.pow(TIER_MULT, S.tier) * (1 + S.lv.btn * (first() ? 0.1 : 0.21)) * VALUE_MULT[milestones('btn')] + 1e-6);
-const MIN_PRESSES = 5;
-const pressesNeeded = () => Math.max(MIN_PRESSES, Math.round(Math.floor(100 - S.lv.eff * (first() ? 4 : 4.6)) * Math.pow(0.8, milestones('eff'))));
-const autoRate = () => S.lv.auto * (first() ? 0.55 : 1.25) * (1 + 0.5 * milestones('auto'));
+const MIN_PRESSES = 50;                                            // une barre demande toujours au moins 50 pressions
+const AUTO_MAX = [10, 10.5, 11, 11.5, 12, 12.5, 13, 13.5, 14, 14.5, 15, 15];   // taps/s au dernier niveau, par éponge
+const EFF_CAP = 30;                                                // au-delà, un niveau ferait gagner moins d'une pression
+const upgCap = k => k === 'eff' ? Math.min(levelCap(), EFF_CAP) : levelCap();
+const stepWeight = n => n + 2 * Math.floor(n / 5);
+const upgShare = k => Math.min(1, stepWeight(S.lv[k]) / stepWeight(upgCap(k)));   // 0 → 1 au dernier niveau
+const pressesNeeded = () => Math.round(100 - (100 - MIN_PRESSES) * upgShare('eff'));
+const autoRate = () => AUTO_MAX[S.tier] * upgShare('auto');
 function cost(k){
-  const u = UPG[k], n = S.lv[k];
-  // Valeur : le prix grimpe vite sur les 6 premiers niveaux, puis +20 % par niveau
-  const grow = first() ? Math.pow(u.g1, n) : k === 'btn' ? Math.pow(u.g2, Math.min(n, 6)) * Math.pow(1.2, Math.max(0, n - 6)) : Math.pow(u.g2, n);
-  return Math.ceil(u.base * Math.pow(TIER_MULT, S.tier) * Math.pow(PACE, Math.max(0, S.tier - 1)) * grow / 10) * 10;   // centime supérieur
+  const n = S.lv[k], [base, g] = first() ? UPG1[k] : [UPG2[k], (GROW[k] || GROW.auto)[S.tier]];
+  // Valeur : à partir de la 2e éponge, le prix grimpe vite sur les 6 premiers niveaux, puis plus doucement
+  const grow = !first() && k === 'btn' ? Math.pow(1.904, Math.min(n, 6)) * Math.pow(g, Math.max(0, n - 6)) : Math.pow(g, n);
+  return Math.ceil(base * Math.pow(TIER_MULT, S.tier) * Math.pow(PACE, Math.max(0, S.tier - 1)) * grow / 10) * 10;   // centime supérieur
 }
-const maxed = k => S.lv[k] >= levelCap() || (k === 'eff' && pressesNeeded() <= MIN_PRESSES);
+const maxed = k => S.lv[k] >= upgCap(k);
 // Montant à gagner avec chaque éponge pour passer à la suivante (en millièmes de $) : $41.85, $234, puis calibré
-// par simulation : ~22, 35, 40, 44, 48, 53, 58, 64, 70, 77, 85 min pour un joueur actif (~10 h au total).
-const TARGETS = [41850, 234000, 1.72e6, 6.73e6, 4.23e7, 6.91e8, 2.68e10, 7.74e12, 1.36e14, 6.39e14, 4.95e15];
+// par simulation : ~26, 35, 40, 44, 48, 53, 58, 64, 70, 77, 85 min pour un joueur actif (~10 h), 3 fois plus sans taper.
+const TARGETS = [41850, 234000, 2.57e6, 2.62e7, 1.46e8, 9.76e8, 7.89e9, 3.96e10, 2.72e11, 1.61e12, 1.05e13];
+if(fromEco2){   // on garde la même avancée dans l'éponge : argent converti à l'échelle du nouvel objectif
+  const old = [41850, 234000, 1.72e6, 6.73e6, 4.23e7, 6.91e8, 2.68e10, 7.74e12, 1.36e14, 6.39e14, 4.95e15];
+  const i = Math.min(S.tier, TARGETS.length - 1), r = TARGETS[i] / old[i];
+  for(const k of ['money', 'earned', 'ground']) if(S[k]) S[k] = Math.floor(S[k] * r);
+  for(const k of KEYS) S.lv[k] = Math.min(S.lv[k], upgCap(k));
+}
 const tierTarget = () => TARGETS[Math.min(S.tier, TARGETS.length-1)];
 // Hors ligne : une absence complète (4 h) rapporte au plus la moitié de l'objectif de l'éponge (carte au niveau max)
 const OFFLINE_MAX_H = 4, OFFLINE_MAX_SHARE = 0.5;
@@ -603,7 +623,7 @@ function render(){
   $('pressFill').style.width = Math.min(100, S.presses/need*100) + '%';
   $('st-btn').textContent = fmtFine(barValue()) + ' / barre';
   $('st-eff').textContent = need + ' pressions';
-  $('st-auto').textContent = S.lv.auto ? (autoRate()%1 ? autoRate().toFixed(1) : autoRate()) + ' / sec' : 'Désactivé';
+  $('st-auto').textContent = S.lv.auto ? +autoRate().toFixed(1) + ' / sec' : 'Désactivé';
   $('st-off').textContent = S.lv.off ? `${fmt(offlinePerSec() * 3600)}/h (${OFFLINE_MAX_H} h)` : 'Désactivé';
   for(const k of KEYS){
     $('lv-'+k).textContent = 'Lv ' + S.lv[k];
@@ -1109,8 +1129,8 @@ function milestone(k){
     return;
   }
   const msg = {
-    eff:  `⭐ Palier Efficacité ! −20 % de pressions (${pressesNeeded()} par barre)`,
-    auto: `⭐ Palier Auto-tap ! Vitesse de base +50 % (${(+autoRate().toFixed(1))}/sec)`,
+    eff:  `⭐ Palier Efficacité ! Plus que ${pressesNeeded()} pressions par barre`,
+    auto: `⭐ Palier Auto-tap ! ${String(+autoRate().toFixed(1)).replace('.', ',')} taps par seconde`,
     off:  `⭐ Palier Hors ligne ! ${fmt(offlinePerSec() * 3600)} par heure`,
   }[k];
   toast(msg); confetti();
