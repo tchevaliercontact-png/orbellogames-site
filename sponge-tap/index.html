@@ -260,10 +260,13 @@
   .opts{display:flex;flex-direction:column;gap:10px;text-align:left}
   .opt{display:flex;align-items:center;justify-content:space-between;background:#fff;border-radius:12px;padding:10px 12px;font-size:16px;cursor:pointer}
   .opt input{display:none}
-  .opt.col{flex-direction:column;align-items:stretch;gap:8px;cursor:default}
-  .chips{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
-  .chips button{border:0;border-radius:10px;padding:8px 2px;font:inherit;font-size:13px;background:var(--panel2);color:var(--ink);cursor:pointer}
-  .chips button.on{background:var(--green);color:#fff}
+  .opt.vol{display:grid;grid-template-columns:1fr auto;gap:8px 12px;cursor:default}
+  .opt.vol b{font-weight:inherit;font-size:14px;opacity:.65;font-variant-numeric:tabular-nums}
+  .opt.vol input{--v:80%;display:block;grid-column:1/-1;width:100%;height:28px;margin:0;background:none;-webkit-appearance:none;appearance:none;touch-action:none;cursor:pointer}
+  .opt.vol input::-webkit-slider-runnable-track{height:12px;border-radius:99px;background:linear-gradient(to right,var(--green) var(--v),var(--grey) var(--v))}
+  .opt.vol input::-moz-range-track{height:12px;border-radius:99px;background:linear-gradient(to right,var(--green) var(--v),var(--grey) var(--v))}
+  .opt.vol input::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;margin-top:-7px;border-radius:50%;border:3px solid var(--green);background:#fff;box-shadow:0 2px 0 rgba(0,0,0,.15)}
+  .opt.vol input::-moz-range-thumb{box-sizing:border-box;width:26px;height:26px;border-radius:50%;border:3px solid var(--green);background:#fff;box-shadow:0 2px 0 rgba(0,0,0,.15)}
   .sw{position:relative;width:46px;height:26px;border-radius:99px;background:var(--grey);transition:background .15s;flex:none}
   .sw::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 2px 0 rgba(0,0,0,.15);transition:transform .15s}
   .opt input:checked + .sw{background:var(--green)}
@@ -368,9 +371,8 @@
   <div class="modal">
     <h2>Paramètres</h2>
     <div class="mid opts">
-      <label class="opt"><span>🔊 Sons</span><input type="checkbox" id="optSound"><i class="sw"></i></label>
-      <div class="opt col"><span>🪙 Son des pièces</span><div class="chips" id="coinChips"></div></div>
-      <label class="opt"><span>🎵 Musique</span><input type="checkbox" id="optMusic"><i class="sw"></i></label>
+      <label class="opt vol"><span>🔊 Sons</span><b></b><input type="range" id="volSound" min="0" max="100" step="5"></label>
+      <label class="opt vol"><span>🎵 Musique</span><b></b><input type="range" id="volMusic" min="0" max="100" step="5"></label>
       <label class="opt"><span>📳 Vibrations</span><input type="checkbox" id="optVibe"><i class="sw"></i></label>
       <label class="opt"><span>🧪 Test : 1 tape = 50</span><input type="checkbox" id="optX50"><i class="sw"></i></label>
       <button class="danger" id="reset">Recommencer la partie</button>
@@ -625,9 +627,16 @@ function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add(
 
 /* ================= Paramètres (sons, musique, vibrations) ================= */
 const SET_KEY = 'spongeTap.settings';
-const Settings = Object.assign({sound:true, music:true, vibration:true, x50:false, coinSound:'ding'},
+const Settings = Object.assign({vibration:true, x50:false},
   (()=>{ try{ return JSON.parse(localStorage.getItem(SET_KEY)) || {}; }catch(e){ return {}; } })());
 if(localStorage.getItem('spongeTap.muted') === '1'){ Settings.sound = false; localStorage.removeItem('spongeTap.muted'); }
+// volumes de 0 à 100 ; VOL_DEFAULT = le niveau d'origine du jeu. Les anciens interrupteurs coupés deviennent un volume à 0.
+const VOL_DEFAULT = 80;
+for(const [old, key] of [['sound','soundVol'], ['music','musicVol']]){
+  if(typeof Settings[key] !== 'number') Settings[key] = Settings[old] === false ? 0 : VOL_DEFAULT;
+  delete Settings[old];
+}
+const volGain = v => Math.pow(v / VOL_DEFAULT, 1.5);   // courbe plus naturelle à l'oreille qu'une ligne droite
 const saveSettings = () => localStorage.setItem(SET_KEY, JSON.stringify(Settings));
 
 /* ================= Vibrations ================= */
@@ -646,19 +655,26 @@ function haptic(pattern = 15){
   hapticLabel.click();
 }
 
-// variantes du son des pièces ('mix' = une au hasard à chaque fois, toujours en dernier)
-const COIN_STYLES = [
-  {id:'ding', name:'Ding'}, {id:'bell', name:'Clochette'}, {id:'metal', name:'Métal'},
-  {id:'pop', name:'Goutte'}, {id:'rise', name:'Gamme'}, {id:'mix', name:'Mélange'},
+// sons des pièces : toujours le même « ding » à deux notes, avec de légères variantes (jamais deux fois la même de suite)
+// base = hauteur (Hz), up = écart de la 2e note, gap = délai entre les deux (s), dur = durée (s)
+const COIN_SOUNDS = [
+  {base:1300, up:1.5,  gap:0.04,  dur:0.18},   // l'original
+  {base:1180, up:1.5,  gap:0.045, dur:0.2},    // un peu plus grave
+  {base:1450, up:1.5,  gap:0.035, dur:0.16},   // un peu plus aigu
+  {base:1300, up:1.33, gap:0.05,  dur:0.2},    // deux notes plus proches
+  {base:1240, up:1.67, gap:0.04,  dur:0.22},   // plus brillant
 ];
 /* ================= Sons (10 squish mouillés, choisis au hasard) + musique ================= */
 const Snd = {
   ctx:null, bufs:[], last:-1, musicBuf:null, musicSrc:null, musicGain:null,
-  get muted(){ return !Settings.sound; },
+  sfxBus:null, musicBus:null,                            // volumes réglés par le joueur
+  get muted(){ return !Settings.soundVol; },
   init(){
     if(this.ctx) return;
     const AC = window.AudioContext || window.webkitAudioContext; if(!AC) return;
     this.ctx = new AC();
+    this.sfxBus = this.ctx.createGain(); this.sfxBus.gain.value = volGain(Settings.soundVol); this.sfxBus.connect(this.ctx.destination);
+    this.musicBus = this.ctx.createGain(); this.musicBus.gain.value = volGain(Settings.musicVol); this.musicBus.connect(this.ctx.destination);
     const load = url => fetch(SND_DATA[url] || url).then(r=>r.arrayBuffer()).then(a=>new Promise((ok,ko)=>this.ctx.decodeAudioData(a,ok,ko)));
     for(let i=1;i<=10;i++) load(`sounds/squish-${String(i).padStart(2,'0')}.wav`).then(b=>this.bufs.push(b)).catch(()=>{});
     load('sounds/music.wav').then(b=>{ this.musicBuf = b; this.updateMusic(); }).catch(()=>{});
@@ -671,7 +687,7 @@ const Snd = {
     if(this.muted || !this.ctx || !this.fx[name] || this.ctx.state !== 'running') return;
     const src = this.ctx.createBufferSource(), g = this.ctx.createGain();
     src.buffer = this.fx[name]; g.gain.value = vol;
-    src.connect(g).connect(this.ctx.destination); src.start();
+    src.connect(g).connect(this.sfxBus); src.start();
   },
   startLoop(name, vol = 1){
     const h = {src:null, g:null, stop:()=>{
@@ -684,13 +700,18 @@ const Snd = {
     this.loops.add(h);
     if(this.muted || !this.ctx || !this.fx[name] || this.ctx.state !== 'running') return h;
     const now = this.ctx.currentTime;
-    h.g = this.ctx.createGain(); h.g.connect(this.ctx.destination);
+    h.g = this.ctx.createGain(); h.g.connect(this.sfxBus);
     h.g.gain.setValueAtTime(0.0001, now); h.g.gain.linearRampToValueAtTime(vol, now + 0.4);
     h.src = this.ctx.createBufferSource(); h.src.buffer = this.fx[name]; h.src.loop = true;
     h.src.connect(h.g); h.src.start();
     return h;
   },
-  stopLoops(){ [...this.loops].forEach(h=>h.stop()); },
+  applyVolumes(){
+    if(!this.ctx) return;
+    this.sfxBus.gain.setTargetAtTime(volGain(Settings.soundVol), this.ctx.currentTime, 0.02);
+    this.musicBus.gain.setTargetAtTime(volGain(Settings.musicVol), this.ctx.currentTime, 0.02);
+    this.updateMusic();
+  },
   // musique baissée pendant une pub vidéo
   duck(on){
     if(!this.musicGain || !this.ctx) return;
@@ -707,12 +728,12 @@ const Snd = {
   updateMusic(){
     if(!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
-    if(Settings.music && this.musicBuf && !this.musicSrc){
-      this.musicGain = this.ctx.createGain(); this.musicGain.connect(this.ctx.destination);
+    if(Settings.musicVol && this.musicBuf && !this.musicSrc){
+      this.musicGain = this.ctx.createGain(); this.musicGain.connect(this.musicBus);
       this.musicGain.gain.setValueAtTime(0.0001, now); this.musicGain.gain.exponentialRampToValueAtTime(0.32, now + 1.2);
       this.musicSrc = this.ctx.createBufferSource(); this.musicSrc.buffer = this.musicBuf; this.musicSrc.loop = true;
       this.musicSrc.connect(this.musicGain); this.musicSrc.start();
-    } else if(!Settings.music && this.musicSrc){
+    } else if(!Settings.musicVol && this.musicSrc){
       const src = this.musicSrc, g = this.musicGain; this.musicSrc = null;
       g.gain.cancelScheduledValues(now); g.gain.setValueAtTime(g.gain.value, now); g.gain.linearRampToValueAtTime(0, now + 0.4);
       src.stop(now + 0.45);
@@ -727,44 +748,22 @@ const Snd = {
     src.buffer = this.bufs[i];
     src.playbackRate.value = 0.9 + Math.random()*0.22;   // légère variation de hauteur
     g.gain.value = (0.75 + Math.random()*0.25) * vol * this.SQUISH_VOL;
-    src.connect(g).connect(this.ctx.destination); src.start();
+    src.connect(g).connect(this.sfxBus); src.start();
   },
-  // Son de l'argent qui arrive dans le compteur (limité pour ne pas saturer). Variante choisie dans les Paramètres.
-  // Les billets sonnent un peu plus grave que les pièces (sauf « Ding », gardé à l'identique).
-  lastCoin:0, streak:0,
-  note(f, at, dur, vol, type = 'sine', to = 0){
-    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
-    o.type = type; o.frequency.setValueAtTime(f, at); if(to) o.frequency.exponentialRampToValueAtTime(to, at + dur*0.6);
-    g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(vol, at + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-    o.connect(g).connect(this.ctx.destination); o.start(at); o.stop(at + dur + 0.02);
-  },
-  coin(isBill = false, style = Settings.coinSound, preview = false){
-    if((this.muted && !preview) || !this.ctx || this.ctx.state !== 'running') return;
-    const now = this.ctx.currentTime; if(now - this.lastCoin < 0.05 && !preview) return;
-    this.streak = now - this.lastCoin < 0.6 ? this.streak + 1 : 0; this.lastCoin = now;
-    if(style === 'mix') style = COIN_STYLES[Math.floor(Math.random() * (COIN_STYLES.length - 1))].id;
-    const k = isBill ? 0.8 : 1, r = 1 + (Math.random() - 0.5)*0.06;
-    if(style === 'bell'){                                  // clochette : longue et cristalline
-      [[1, .1], [2.76, .045], [5.4, .02]].forEach(([m, v])=>this.note(1050*k*r*m, now, 0.42/Math.sqrt(m), v));
-    } else if(style === 'metal'){                          // pièce : deux tintements métalliques rapprochés
-      [0, 0.055].forEach((d, i)=>[[1, .075], [1.48, .05], [2.13, .03]].forEach(([m, v])=>this.note((i ? 2500 : 2100)*k*r*m, now + d, 0.11, v, 'triangle')));
-    } else if(style === 'pop'){                            // goutte : petit « plop » rond
-      this.note(420*k*r, now, 0.12, 0.2, 'sine', 1150*k*r);
-    } else if(style === 'rise'){                           // gamme : monte d'une note à chaque pièce ramassée à la suite
-      const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24], f = 660*k*Math.pow(2, scale[Math.min(this.streak, scale.length - 1)]/12);
-      this.note(f, now, 0.22, 0.12); this.note(f*2, now, 0.14, 0.04);
-    } else {                                               // ding : le son d'origine
-      const g = this.ctx.createGain(); g.connect(this.ctx.destination);
-      g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.12, now+0.005); g.gain.exponentialRampToValueAtTime(0.0001, now+0.18);
-      const base = 1300 + Math.random()*250;
-      [1, 1.5].forEach((m,i)=>{ const o = this.ctx.createOscillator(); o.type='sine';
-        o.frequency.setValueAtTime(base*m, now + i*0.04); o.connect(g); o.start(now + i*0.04); o.stop(now + 0.2); });
-    }
-  },
-  // écoute d'une variante depuis les Paramètres : 4 pièces puis 1 billet
-  preview(style){
-    this.streak = 0; this.lastCoin = 0;
-    for(let i = 0; i < 5; i++) setTimeout(()=>this.coin(i === 4, style, true), i*130);
+  // Son de l'argent qui arrive dans le compteur (limité pour ne pas saturer). Le son change à chaque pièce.
+  // Pièces et billets partagent la même famille de sons.
+  lastCoin:0, lastStyle:null,
+  coin(){
+    if(this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime; if(now - this.lastCoin < 0.05) return;
+    this.lastCoin = now;
+    const pool = COIN_SOUNDS.filter(s=>s !== this.lastStyle), s = pool[Math.floor(Math.random()*pool.length)];
+    this.lastStyle = s;
+    const g = this.ctx.createGain(); g.connect(this.sfxBus);
+    g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.12, now+0.005); g.gain.exponentialRampToValueAtTime(0.0001, now+s.dur);
+    const base = s.base + Math.random()*150;
+    [1, s.up].forEach((m,i)=>{ const o = this.ctx.createOscillator(); o.type='sine';
+      o.frequency.setValueAtTime(base*m, now + i*s.gap); o.connect(g); o.start(now + i*s.gap); o.stop(now + s.dur + 0.02); });
   }
 };
 // pause de l'audio quand l'appli passe en arrière-plan
@@ -774,25 +773,24 @@ document.addEventListener('visibilitychange', ()=>{
 });
 
 /* fenêtre Paramètres */
-const opts = {optSound:'sound', optMusic:'music', optVibe:'vibration', optX50:'x50'};
+const opts = {optVibe:'vibration', optX50:'x50'};
 for(const [id,key] of Object.entries(opts)){
   $(id).checked = Settings[key];
   $(id).addEventListener('change', ()=>{
     Settings[key] = $(id).checked; saveSettings();
     Snd.unlock();
-    if(key === 'sound' && !Settings.sound) Snd.stopLoops();
     if(key === 'vibration' && Settings.vibration) haptic(30);
   });
 }
-function renderCoinChips(){
-  $('coinChips').innerHTML = COIN_STYLES.map(s=>`<button data-s="${s.id}" class="${s.id === Settings.coinSound ? 'on' : ''}">${s.name}</button>`).join('');
+for(const [id, key] of [['volSound','soundVol'], ['volMusic','musicVol']]){
+  const el = $(id), show = ()=>{ el.style.setProperty('--v', el.value + '%'); el.previousElementSibling.textContent = el.value + ' %'; };
+  el.value = Settings[key]; show();
+  el.addEventListener('input', ()=>{ Settings[key] = +el.value; show(); Snd.unlock(); Snd.applyVolumes(); });
+  el.addEventListener('change', ()=>{
+    saveSettings();
+    if(key === 'soundVol'){ Snd.squish(); Snd.coin(); }   // petit aperçu du niveau choisi quand on relâche
+  });
 }
-renderCoinChips();
-$('coinChips').addEventListener('click', e=>{
-  const id = e.target.dataset.s; if(!id) return;
-  Settings.coinSound = id; saveSettings(); renderCoinChips();
-  Snd.unlock(); Snd.preview(id);
-});
 $('gear').addEventListener('click', ()=>{ Snd.unlock(); $('settings').classList.add('show'); });
 $('settingsOk').addEventListener('click', ()=>$('settings').classList.remove('show'));
 $('settings').addEventListener('click', e=>{ if(e.target.id === 'settings') $('settings').classList.remove('show'); });
@@ -1012,7 +1010,7 @@ function collect(b){
   ], {duration:520 + Math.random()*160, easing:'cubic-bezier(.45,0,.7,1)', fill:'forwards'}).onfinish = ()=>{
     b.remove();
     addMoney(info.value);
-    Snd.coin(!b.classList.contains('piece'));
+    Snd.coin();
     const m = $('moneyPill'); m.classList.remove('pulse'); void m.offsetWidth; m.classList.add('pulse');
     if(!pendingRender){ pendingRender = true; requestAnimationFrame(()=>{ pendingRender = false; render(); }); }
   };
