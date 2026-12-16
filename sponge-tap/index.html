@@ -88,7 +88,7 @@
   .level .row{display:flex;justify-content:space-between;gap:6px;font-size:12px;margin-bottom:4px;white-space:nowrap}
   .level .row span:last-child{color:var(--muted)}
   .bar{height:10px;border-radius:99px;background:var(--panel2);overflow:hidden}
-  .bar .fill{height:100%;width:0;border-radius:99px;background:var(--blue);transition:width .35s}
+  .bar .fill{height:100%;width:100%;transform:translateX(-100%);border-radius:99px;background:var(--blue);transition:transform .35s}
   .spacer{flex:1}
   .header{margin-top:8px;padding:7px 10px 9px;border-radius:14px;text-align:center}
   .htitle{font-size:13px;letter-spacing:.5px;margin-bottom:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -107,8 +107,7 @@
   /* éponge verticale : on fixe la hauteur, la largeur suit */
   #sponge{position:absolute;left:50%;top:52%;height:min(44vh,340px);transform:translate(-50%,-50%);z-index:2;pointer-events:none}
   #sponge::after{content:'';position:absolute;left:8%;right:8%;bottom:-3%;height:9%;border-radius:50%;background:rgba(0,0,0,.13);z-index:-1}
-  #sponge .in{height:100%;transition:transform .08s ease-out;transform-origin:50% 95%}
-  #sponge.squish .in{transform:scale(1.1,.86)}
+  #sponge .in{height:100%;transform-origin:50% 95%;will-change:transform}
   /* auréole d'eau et de bulles, posée au sol autour de l'éponge : part de sa base et s'élargit à chaque tape */
   .halo{position:absolute;left:50%;top:calc(52% + min(22vh,170px)*.8);width:min(96vw,440px);aspect-ratio:2.1;margin:0;transform:translate(-50%,-50%) scale(.5);
     opacity:0;pointer-events:none;z-index:1;will-change:transform,opacity}
@@ -170,18 +169,15 @@
   #combo{position:absolute;left:50%;top:calc(52% + min(22vh,170px) + 6px);transform:translate(-50%,-50%);z-index:4;pointer-events:none;
     font-size:26px;font-weight:700;color:#fff;-webkit-text-stroke:5px var(--ink);paint-order:stroke fill;opacity:0;transition:opacity .2s}
   #combo.on{opacity:1}
-  #combo.bump{animation:bump .15s}
   @keyframes bump{50%{transform:translate(-50%,-50%) scale(1.25)}}
 
   /* billets et pièces : .bill = position au sol, .sh = ombre, .hop = hauteur (saut), .skin = l'objet, qui tourne sur lui-même */
-  .bill{position:absolute;width:46px;height:26px;z-index:3;cursor:pointer;font-size:12px;font-weight:700}
+  .bill{position:absolute;width:46px;height:26px;z-index:3;contain:layout style;cursor:pointer;font-size:12px;font-weight:700}
   .bill::after{content:'';position:absolute;inset:-10px}   /* zone de clic plus large que le billet */
   .bill.flying{z-index:30;pointer-events:none}
   .bill .sh{position:absolute;left:8%;right:8%;bottom:-7px;height:8px;border-radius:50%;background:radial-gradient(closest-side,rgba(0,0,0,.34),rgba(0,0,0,0))}
   .bill .hop{position:absolute;inset:0}
   .bill .skin{position:absolute;inset:0;border-radius:4px;background:#62c95c;border:2.5px solid var(--ink);display:grid;place-items:center}
-  .money.pulse{animation:mpulse .25s}
-  @keyframes mpulse{50%{transform:scale(1.12)}}
   .bill .skin::before{content:'';position:absolute;inset:3px;border:1.5px solid rgba(255,255,255,.55);border-radius:2px}
   .bill span{position:relative;background:#fff;border-radius:99px;padding:0 4px;line-height:15px;white-space:nowrap}
   .bill.long span{font-size:10px;padding:0 3px}
@@ -234,14 +230,13 @@
   #combo{white-space:nowrap}
   .modal .pic.small{height:96px}
   .modal .pic.small img{height:100%}
-  .bubble{position:absolute;pointer-events:none;border-radius:50%;z-index:3;background:rgba(255,255,255,.75);border:2px solid rgba(255,255,255,.95);
-    animation:bub var(--t,.8s) ease-out forwards}
-  @keyframes bub{0%{opacity:1;transform:translate(-50%,-50%) scale(.3)}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1)}}
+  .bubble{position:absolute;left:0;top:0;width:24px;height:24px;margin:-12px 0 0 -12px;opacity:0;pointer-events:none;border-radius:50%;z-index:3;background:rgba(255,255,255,.75);border:2px solid rgba(255,255,255,.95);will-change:transform,opacity}
 
   /* pressions */
   .press{padding:8px 10px;border-radius:14px;margin-bottom:8px}
   .press .bar{height:18px;position:relative}
-  .press .bar .fill{background:#ffc531;transition:width .08s linear}
+  .press .bar .fill{background:#ffc531;transition:transform .06s linear}
+  .press,.card{contain:layout style}   /* un texte qui change ici ne fait pas recalculer le reste de la page */
   .press .lbl{position:absolute;inset:0;text-align:center;font-size:13px;line-height:18px}
 
   /* cartes */
@@ -620,6 +615,20 @@ const fmtFine = mils => mils < 1000 ? '$' + (mils/1000).toFixed(3) : fmt(mils);
 
 /* ================= DOM ================= */
 const $ = id => document.getElementById(id);
+// n'écrit dans la page que si la valeur a changé (chaque écriture force le navigateur à recalculer)
+const shown = {};
+const put = (id, v) => { if(shown[id] !== v){ shown[id] = v; $(id).textContent = v; } };
+const fill = (id, pct) => { const v = (pct - 100).toFixed(1); if(shown[id] !== v){ shown[id] = v; $(id).style.transform = `translateX(${v}%)`; } };
+// positions lues au plus une fois par image affichée
+let geoNow = null;
+function geo(){
+  if(!geoNow){
+    const s = stage.getBoundingClientRect(), c = $('coin').getBoundingClientRect(), i = spongeEl.querySelector('img')?.getBoundingClientRect();
+    geoNow = {s, coin:{x:c.left + c.width/2 - s.left, y:c.top + c.height/2 - s.top}, sponge:i};
+    requestAnimationFrame(()=>{ geoNow = null; });
+  }
+  return geoNow;
+}
 const stage = $('stage'), spongeEl = $('sponge');
 
 function renderSponge(){
@@ -633,24 +642,27 @@ function renderPips(){
     $('pp-'+k).innerHTML = Array.from({length:PIPS},(_,i)=>`<div class="pip ${i<n?'on':(i===PIPS-1?'goal':'')}"></div>`).join('');
   }
 }
+// plusieurs changements dans la même image = un seul affichage
+let renderAsked = false;
+function askRender(){ if(!renderAsked){ renderAsked = true; requestAnimationFrame(()=>{ renderAsked = false; render(); }); } }
 function render(){
-  $('money').textContent = fmt(S.money);
+  put('money', fmt(S.money));
   const last = S.tier === MAX_TIER, target = tierTarget();
-  $('lvlTitle').textContent = `${SPONGES[S.tier].name.toUpperCase()} • NIVEAU ${S.tier+1}/12`;
-  $('lvlFill').style.width = (last ? 100 : Math.min(100, S.earned/target*100)) + '%';
-  $('lvlLbl').textContent = last ? 'NIVEAU MAX' : `${fmt(S.earned)} / ${fmt(target)}`;
+  put('lvlTitle', `${SPONGES[S.tier].name.toUpperCase()} • NIVEAU ${S.tier+1}/12`);
+  fill('lvlFill', last ? 100 : Math.min(100, S.earned/target*100));
+  put('lvlLbl', last ? 'NIVEAU MAX' : `${fmt(S.earned)} / ${fmt(target)}`);
   const need = pressesNeeded();
-  $('pressLbl').textContent = `${Math.floor(S.presses)}/${need}`;
-  $('pressFill').style.width = Math.min(100, S.presses/need*100) + '%';
-  $('st-btn').textContent = fmtFine(barValue()) + ' / barre';
-  $('st-eff').textContent = need + ' pressions';
-  $('st-auto').textContent = S.lv.auto ? +autoRate().toFixed(1) + ' / sec' : 'Désactivé';
-  $('st-off').textContent = S.lv.off ? `${fmt(offlinePerSec() * 3600)}/h (${OFFLINE_MAX_H} h)` : 'Désactivé';
+  put('pressLbl', `${Math.floor(S.presses)}/${need}`);
+  fill('pressFill', Math.min(100, S.presses/need*100));
+  put('st-btn', fmtFine(barValue()) + ' / barre');
+  put('st-eff', need + ' pressions');
+  put('st-auto', S.lv.auto ? +autoRate().toFixed(1) + ' / sec' : 'Désactivé');
+  put('st-off', S.lv.off ? `${fmt(offlinePerSec() * 3600)}/h (${OFFLINE_MAX_H} h)` : 'Désactivé');
   for(const k of KEYS){
-    $('lv-'+k).textContent = 'Lv ' + S.lv[k];
+    put('lv-'+k, 'Lv ' + S.lv[k]);
     const b = $('b-'+k), c = cost(k);
-    b.textContent = maxed(k) ? 'MAX' : fmt(c);
-    b.classList.toggle('no', S.money < c || maxed(k));
+    put('b-'+k, maxed(k) ? 'MAX' : fmt(c));
+    const no = S.money < c || maxed(k); if(shown['no'+k] !== no){ shown['no'+k] = no; b.classList.toggle('no', no); }
   }
 }
 // argent qui arrive dans le compteur (billets/pièces) : compte aussi pour faire évoluer l'éponge
@@ -708,7 +720,7 @@ const Snd = {
   init(){
     if(this.ctx) return;
     const AC = window.AudioContext || window.webkitAudioContext; if(!AC) return;
-    this.ctx = new AC();
+    this.ctx = new AC({latencyHint:'interactive'});   // délai de sortie le plus court de l'appareil
     this.sfxBus = this.ctx.createGain(); this.sfxBus.gain.value = volGain(Settings.soundVol); this.sfxBus.connect(this.ctx.destination);
     this.musicBus = this.ctx.createGain(); this.musicBus.gain.value = volGain(Settings.musicVol); this.musicBus.connect(this.ctx.destination);
     const load = url => fetch(SND_DATA[url] || url).then(r=>r.arrayBuffer()).then(a=>new Promise((ok,ko)=>this.ctx.decodeAudioData(a,ok,ko)));
@@ -802,6 +814,7 @@ const Snd = {
       o.frequency.setValueAtTime(base*m, now + i*s.gap); o.connect(g); o.start(now + i*s.gap); o.stop(now + s.dur + 0.02); });
   }
 };
+Snd.init();   // sons prêts dès l'ouverture : la première tape s'entend aussi
 // pause de l'audio quand l'appli passe en arrière-plan
 document.addEventListener('visibilitychange', ()=>{
   if(!Snd.ctx) return;
@@ -833,7 +846,7 @@ $('settings').addEventListener('click', e=>{ if(e.target.id === 'settings') $('s
 
 /* ================= Gameplay ================= */
 function randomPointOnSponge(){
-  const r = stage.getBoundingClientRect(), s = spongeEl.querySelector('img').getBoundingClientRect();
+  const {s:r, sponge:s} = geo();
   return { x: s.left - r.left + s.width*(0.3 + Math.random()*0.4), y: s.top - r.top + s.height*(0.25 + Math.random()*0.5) };
 }
 // Auto-tap rapide : au plus 12 pressions animées par seconde, les autres sont seulement comptées,
@@ -845,7 +858,7 @@ function autoPress(n, now){
     S.presses += n;
     const need = pressesNeeded(), full = Math.floor(S.presses / need);
     if(full){ S.presses -= full * need; finishBars(full, true); }
-    render();
+    askRender();
   }
   if(autoPay && now - lastAutoPay >= 350){
     lastAutoPay = now;
@@ -878,18 +891,23 @@ function press(x, y, auto){
     showCombo();
     haptic(20);
   }
-  spongeEl.classList.add('squish');
-  clearTimeout(press._t); press._t = setTimeout(()=>spongeEl.classList.remove('squish'), 80);
+  squash();
   bubbles(x, y, auto ? 2 : 3); halo(auto);
   const need = pressesNeeded(), full = Math.floor(S.presses / need);
   if(full){ S.presses -= full * need; finishBars(full, auto); }
-  render();
+  askRender();
+}
+// l'éponge est déjà écrasée sur la toute première image qui suit la tape, puis rebondit
+let squashAnim = null;
+function squash(){
+  squashAnim?.cancel();
+  squashAnim = $('spongeIn').animate([{transform:'scale(1.1,.86)'}, {transform:'scale(1.1,.86)', offset:.25}, {transform:'scale(.98,1.03)', offset:.7}, {transform:'none'}], {duration:170, easing:'ease-out'});
 }
 function showCombo(){
   const c = $('combo');
   if(combo >= 3){
-    c.textContent = 'x' + combo; c.classList.add('on');
-    c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump');
+    put('combo', 'x' + combo); c.classList.add('on');
+    c.animate([{transform:'translate(-50%,-50%) scale(1.25)'}, {transform:'translate(-50%,-50%)'}], {duration:130, easing:'ease-out'});
   }
 }
 // Auréole : un anneau d'eau irrégulier bordé de bulles. Quelques dessins préparés d'avance et réutilisés en boucle,
@@ -914,15 +932,15 @@ const halos = Array.from({length:9}, (_, n)=>{
 let haloN = 0;
 function halo(auto){
   const el = halos[haloN++ % halos.length], o = auto ? .6 : 1;
-  el.getAnimations().forEach(a=>a.cancel());
-  el.animate([
+  el.anim?.cancel();   // (pas getAnimations() : il force un recalcul de la page)
+  el.anim = el.animate([
     {transform:'translate(-50%,-50%) scale(.42)', opacity:o},
     {transform:'translate(-50%,-50%) scale(.86)', opacity:o*.85, offset:.5},
     {transform:'translate(-50%,-50%) scale(1.04)', opacity:0}
   ], {duration:620, easing:'cubic-bezier(.2,.65,.5,1)'});
 }
 function payout(v, label){
-  const r = stage.getBoundingClientRect(), cx = r.width/2, cy = r.height*0.5;
+  const r = geo().s, cx = r.width/2, cy = r.height*0.5;
   const list = makeBills(v), total = list.reduce((a,b)=>a+b, 0);   // total = somme exacte des billets
   const f = document.createElement('div'); f.className='float';
   f.innerHTML = '+' + fmtFine(total) + (label ? `<small>${label}</small>` : '');
@@ -985,7 +1003,7 @@ const pendingValue = () => { let s = 0; for(const b of bills.values()) s += b.va
 
 function freeSpot(r){
   // position au sol qui ne recouvre pas l'éponge
-  const sr = spongeEl.querySelector('img')?.getBoundingClientRect();
+  const sr = geo().sponge;
   const box = sr ? {l:sr.left-r.left-8, t:sr.top-r.top-8, R:sr.right-r.left+8, B:sr.bottom-r.top+8} : null;
   for(let k=0;k<40;k++){
     const x = 6 + Math.random()*(r.width - BILL_W - 12), y = 8 + Math.random()*(r.height - BILL_H - 16);
@@ -995,11 +1013,12 @@ function freeSpot(r){
 }
 // Le saut : l'ombre (et la position) glisse au sol depuis l'éponge, l'objet suit une cloche au-dessus d'elle
 const QUAD_OUT = 'cubic-bezier(.33,.67,.67,1)', QUAD_IN = 'cubic-bezier(.33,0,.67,.33)';
-function tossBill(b, sx, sy){
+const TOSS_MAX = 1900;                        // durée maximale du saut, rotation comprise (ms)
+function tossBill(b, sx, sy, ty){
   const [sh, hop] = b.children, skin = hop.firstElementChild;
   const fly = 880 + Math.random()*300, dur = fly + 330, at = ms => ms/dur;
   const up = fly*.42, h0 = 110;
-  const top = Math.max(h0 + 10, Math.min(190 + Math.random()*90, b.offsetTop + sy*(1 - .42) - 4));   // ne dépasse pas le haut de la zone de jeu
+  const top = Math.max(h0 + 10, Math.min(190 + Math.random()*90, ty + sy*(1 - .42) - 4));   // ne dépasse pas le haut de la zone de jeu
   const hopH = 12 + Math.random()*10;
   const y = h => `translateY(${-h}px)`;
   b.animate([{transform:`translate(${sx}px,${sy}px)`}, {transform:'none'}], {duration:fly, fill:'backwards'});
@@ -1022,8 +1041,9 @@ function dropBills(list, cx, cy, r){
     const {x:tx, y:ty} = freeSpot(r);
     b.style.left = tx+'px'; b.style.top = ty+'px';
     stage.appendChild(b);
-    tossBill(b, cx - b.offsetWidth/2 - tx, cy - ty);
-    bills.set(b, {value: d});
+    const c = b.classList, w = c.contains('bronze') ? 26 : c.contains('copper') ? 32 : c.contains('silver') ? 34 : BILL_W, h = c.contains('piece') ? w : BILL_H;
+    tossBill(b, cx - w/2 - tx, cy - ty, ty);
+    bills.set(b, {value:d, x:tx + w/2, y:ty + h/2, land:performance.now() + TOSS_MAX});   // centre au sol, et heure où l'objet est posé
     b.addEventListener('pointerdown', e=>{ e.preventDefault(); e.stopPropagation(); Snd.unlock(); collect(b); });
   }
   // au-delà de MAX_GROUND, les plus anciens partent tout seuls dans le compteur
@@ -1052,19 +1072,21 @@ function pickFx(x, y, v){
   stage.appendChild(p); bubbles(x, y, 2);
   setTimeout(()=>{ p.remove(); picks--; }, 780);
 }
-let pendingRender = false;
 function collect(b){
   const info = bills.get(b); if(!info) return;
   bills.delete(b);
   b.classList.add('flying');
   // position visible actuelle (au sol ou encore en l'air), puis on repart de là
-  const sr = stage.getBoundingClientRect(), cr = $('coin').getBoundingClientRect(), hr = b.children[1].getBoundingClientRect();
-  const px = hr.left + hr.width/2 - sr.left, py = hr.top + hr.height/2 - sr.top;
-  const bx = b.offsetLeft + b.offsetWidth/2, by = b.offsetTop + b.offsetHeight/2;
-  b.getAnimations({subtree:true}).forEach(a=>a.cancel());
+  const g = geo(), bx = info.x, by = info.y;
+  let px = bx, py = by;
+  if(performance.now() < info.land){
+    const hr = b.children[1].getBoundingClientRect();
+    px = hr.left + hr.width/2 - g.s.left; py = hr.top + hr.height/2 - g.s.top;
+    b.getAnimations({subtree:true}).forEach(a=>a.cancel());
+  }
   b.children[0].style.display = 'none';
   pickFx(px, py, info.value);
-  const x0 = px - bx, y0 = py - by, x2 = cr.left + cr.width/2 - sr.left - bx, y2 = cr.top + cr.height/2 - sr.top - by;
+  const x0 = px - bx, y0 = py - by, x2 = g.coin.x - bx, y2 = g.coin.y - by;
   const dur = 560 + Math.random()*140;
   b.querySelector('.skin').animate([{transform:'rotateY(0deg)'}, {transform:'rotateY(1080deg)'}], {duration:dur});
   // monte tout droit, puis file vers le compteur
@@ -1076,8 +1098,8 @@ function collect(b){
     b.remove();
     addMoney(info.value);
     Snd.coin();
-    const m = $('moneyPill'); m.classList.remove('pulse'); void m.offsetWidth; m.classList.add('pulse');
-    if(!pendingRender){ pendingRender = true; requestAnimationFrame(()=>{ pendingRender = false; render(); }); }
+    $('moneyPill').animate([{transform:'scale(1.12)'}, {transform:'none'}], {duration:200, easing:'ease-out'});
+    askRender();
   };
 }
 function clearBills(giveMoney){
@@ -1085,19 +1107,22 @@ function clearBills(giveMoney){
   bills.clear();
   stage.querySelectorAll('.bill').forEach(b=>b.remove());
 }
-function bubbles(x,y,n){
-  for(let i=0;i<n;i++){
-    const b=document.createElement('div'); b.className='bubble';
-    const s=8+Math.random()*16; b.style.width=b.style.height=s+'px';
-    b.style.left=x+'px'; b.style.top=y+'px';
-    b.style.setProperty('--dx',(Math.random()-.5)*120+'px'); b.style.setProperty('--dy',(-30-Math.random()*100)+'px');
-    b.style.setProperty('--t',(.5+Math.random()*.5)+'s');
-    stage.appendChild(b); b.addEventListener('animationend',()=>b.remove());
+// bulles : 40 éléments créés une fois et réutilisés
+const bubblePool = Array.from({length:40}, ()=>{ const b = document.createElement('div'); b.className = 'bubble'; stage.appendChild(b); return b; });
+let bubbleN = 0;
+function bubbles(x, y, n){
+  for(let i = 0; i < n; i++){
+    const b = bubblePool[bubbleN++ % bubblePool.length], k = (8 + Math.random()*16)/24;
+    b.anim?.cancel();
+    b.anim = b.animate([
+      {transform:`translate(${x}px,${y}px) scale(${k*.35})`, opacity:1},
+      {transform:`translate(${x + (Math.random() - .5)*120}px,${y - 30 - Math.random()*100}px) scale(${k})`, opacity:0}
+    ], {duration:500 + Math.random()*500, easing:'ease-out'});
   }
 }
 stage.addEventListener('pointerdown', e=>{
   e.preventDefault();
-  const r = stage.getBoundingClientRect();
+  const r = geo().s;
   press(e.clientX - r.left, e.clientY - r.top, false);
 });
 
@@ -1117,9 +1142,10 @@ stage.addEventListener('pointermove', e=>{
   const ax = p.x, ay = p.y, vx = e.clientX - ax, vy = e.clientY - ay, len2 = vx*vx + vy*vy;
   if(len2 < 9) return;                        // simple tremblement du doigt pendant une tape
   p.x = e.clientX; p.y = e.clientY;
-  const hit = [];
-  for(const b of bills.keys()){
-    const r = b.getBoundingClientRect(), cx = r.left + r.width/2, cy = r.top + r.height/2;
+  const hit = [], now = performance.now(), sr = geo().s;
+  for(const [b, info] of bills){
+    let cx = sr.left + info.x, cy = sr.top + info.y;
+    if(now < info.land){ const r = b.getBoundingClientRect(); cx = r.left + r.width/2; cy = r.top + r.height/2; }   // encore en l'air
     const t = Math.max(0, Math.min(1, ((cx - ax)*vx + (cy - ay)*vy) / len2));
     if(Math.hypot(cx - ax - t*vx, cy - ay - t*vy) <= SWIPE_RADIUS) hit.push(b);
   }
@@ -1324,12 +1350,12 @@ function sparkle(x, y){
   for(let i = 0; i < 12; i++){
     const s = document.createElement('div'); s.className = 'bubble';
     s.style.background = '#ffd23f'; s.style.borderColor = '#fff3a6';
-    const z = 8 + Math.random()*10; s.style.width = s.style.height = z + 'px';
-    s.style.left = x + 'px'; s.style.top = y + 'px';
-    const ang = i / 12 * Math.PI * 2;
-    s.style.setProperty('--dx', Math.cos(ang) * 70 + 'px'); s.style.setProperty('--dy', Math.sin(ang) * 70 + 'px');
-    s.style.setProperty('--t', '.6s');
-    stage.appendChild(s); s.addEventListener('animationend', ()=>s.remove());
+    const k = (8 + Math.random()*10)/24, ang = i / 12 * Math.PI * 2;
+    stage.appendChild(s);
+    s.animate([
+      {transform:`translate(${x}px,${y}px) scale(${k*.35})`, opacity:1},
+      {transform:`translate(${x + Math.cos(ang)*70}px,${y + Math.sin(ang)*70}px) scale(${k})`, opacity:0}
+    ], {duration:600, easing:'ease-out'}).onfinish = ()=>s.remove();
   }
 }
 
